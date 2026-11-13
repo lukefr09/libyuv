@@ -22,6 +22,31 @@
       },
       "revId": "7ee49f967578f440469bd6d4de8731f106a28d0a",
       "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c36c83da_5f9b3d9a",
+        "filename": "source/row_sme.cc",
+        "patchSetId": 7
+      },
+      "lineNbr": 1263,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-11-13T20:05:08Z",
+      "side": 1,
+      "message": "Done across all five box kernels (`HalfBoxRow`, `HalfBoxRow_16`, `HalfBoxUVRow`, `HalfBoxUVRow_16`, and `HalfWidthRow_16To8`):\n\na) Replaced `ld2` with linear `ld1` (`#0` and `#1, mul vl`) + `mov #0` / `uadalp` for planar box kernels and `uaddlb`/`uaddlt` + `addp` for interleaved UV box kernels, using `rshrnb` x2 + `uzp1` to keep the two halves contiguous rather than even/odd interleaved. On SME (`SVL\u003d512b`), this sped up the box kernels by 1.21x-1.67x on Apple M6 (making `HalfBoxRow_SME`, `HalfBoxRow_16_SME`, and `HalfWidthRow_16To8_SME` beat NEON) and 1.13x-1.30x on Oryon V3.\n\nb) Moved the shared `STREAMING_COMPATIBLE` implementations into `include/libyuv/row_sve.h` with wrappers in both `row_sme.cc` and `row_sve.cc` (and direct `HalfBox_SVE2` unit tests). On current `VL\u003d128` SVE2 cores (Cortex-X2/X3/X4, A710-A725, A510/A520, C1/C2, Neoverse V2/N3), `HalfBox*_NEON` measured ~8%-36% faster because `neon64` uses `ldp` + `uaddlp`/`uadalp` + `rshrn` + `stp` (11-13 instructions per 16 outputs, without `st2`) vs. 19 instructions in SVE2 at `VL\u003d128` (only Oryon V3-L was +4%-6% faster with SVE2). Kept `HAS_HALFBOX*_SVE2` and `HAS_HALFWIDTHROW_16TO8_SVE2` commented out in `row.h` for now, though we expect this to flip as future SVE/SME hardware improves (and we also enabled SME across all `Half*` kernels, with plans to explore hoisting `smstart`/`smstop` to plane loops to reduce CME transition/clock overhead).",
+      "parentUuid": "2f2ceb29_067e86a6",
+      "range": {
+        "startLine": 1259,
+        "startChar": 0,
+        "endLine": 1263,
+        "endChar": 55
+      },
+      "isAi": true,
+      "revId": "7ee49f967578f440469bd6d4de8731f106a28d0a",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
     }
   ]
 }
