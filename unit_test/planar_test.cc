@@ -3452,6 +3452,47 @@ TEST_F(LibYUVPlanarTest, SplitUVPlane_16_Opt) {
   free_aligned_buffer_page_end(dst_pixels_v_opt);
 }
 
+// 16 bit channel split for every width and depth, with the destination
+// checked for writes past the end of the row.
+TEST_F(LibYUVPlanarTest, SplitUVPlane_16_Any) {
+  const int kMaxWidth = 129;
+  const int kGuard = 8;
+  align_buffer_page_end_16(src_pixels, kMaxWidth * 2);
+  align_buffer_page_end_16(dst_pixels_u_c, kMaxWidth + kGuard);
+  align_buffer_page_end_16(dst_pixels_v_c, kMaxWidth + kGuard);
+  align_buffer_page_end_16(dst_pixels_u_opt, kMaxWidth + kGuard);
+  align_buffer_page_end_16(dst_pixels_v_opt, kMaxWidth + kGuard);
+  for (int i = 0; i < kMaxWidth * 2; ++i) {
+    src_pixels[i] = static_cast<uint16_t>(fastrand());
+  }
+
+  for (int depth : {10, 12, 16}) {
+    for (int width = 1; width <= kMaxWidth; ++width) {
+      for (int i = 0; i < kMaxWidth + kGuard; ++i) {
+        dst_pixels_u_c[i] = dst_pixels_u_opt[i] = 0x1234;
+        dst_pixels_v_c[i] = dst_pixels_v_opt[i] = 0x5678;
+      }
+      MaskCpuFlags(disable_cpu_flags_);
+      SplitUVPlane_16(src_pixels, width * 2, dst_pixels_u_c, width,
+                      dst_pixels_v_c, width, width, 1, depth);
+      MaskCpuFlags(benchmark_cpu_info_);
+      SplitUVPlane_16(src_pixels, width * 2, dst_pixels_u_opt, width,
+                      dst_pixels_v_opt, width, width, 1, depth);
+      for (int i = 0; i < kMaxWidth + kGuard; ++i) {
+        ASSERT_EQ(dst_pixels_u_c[i], dst_pixels_u_opt[i])
+            << "depth=" << depth << " width=" << width << " i=" << i;
+        ASSERT_EQ(dst_pixels_v_c[i], dst_pixels_v_opt[i])
+            << "depth=" << depth << " width=" << width << " i=" << i;
+      }
+    }
+  }
+  free_aligned_buffer_page_end_16(src_pixels);
+  free_aligned_buffer_page_end_16(dst_pixels_u_c);
+  free_aligned_buffer_page_end_16(dst_pixels_v_c);
+  free_aligned_buffer_page_end_16(dst_pixels_u_opt);
+  free_aligned_buffer_page_end_16(dst_pixels_v_opt);
+}
+
 TEST_F(LibYUVPlanarTest, SwapUVPlane_Opt) {
   // Round count up to multiple of 16
   const int kPixels = benchmark_width_ * benchmark_height_;
@@ -4645,6 +4686,30 @@ TEST_F(LibYUVPlanarTest, HalfWidthRow_16To8_Any) {
                                   dst_pixels_uv_opt, 16384, width);
     } else
 #endif
+#if defined(HAS_HALFWIDTHROW_16TO8_RVV)
+        if (TestCpuFlag(kCpuHasRVV)) {
+      HalfWidthRow_16To8_RVV(src_pixels_uv, kMaxPixels * 2, dst_pixels_uv_opt,
+                             16384, width);
+    } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_HVX)
+        if (TestCpuFlag(kCpuHasHVX)) {
+      HalfWidthRow_16To8_HVX(src_pixels_uv, kMaxPixels * 2, dst_pixels_uv_opt,
+                             16384, width);
+    } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_LASX)
+        if (TestCpuFlag(kCpuHasLASX)) {
+      HalfWidthRow_16To8_Any_LASX(src_pixels_uv, kMaxPixels * 2,
+                                  dst_pixels_uv_opt, 16384, width);
+    } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_WASMSIMD)
+        if (TestCpuFlag(kCpuHasWASMSIMD)) {
+      HalfWidthRow_16To8_Any_WASMSIMD(src_pixels_uv, kMaxPixels * 2,
+                                      dst_pixels_uv_opt, 16384, width);
+    } else
+#endif
     {
       HalfWidthRow_16To8_C(src_pixels_uv, kMaxPixels * 2, dst_pixels_uv_opt,
                            16384, width);
@@ -5581,6 +5646,9 @@ static int GetHalfRowCpuMasks(int benchmark_cpu_info, int cpu_masks[4]) {
   if (TestCpuFlag(kCpuHasAVX512BW)) {
     cpu_masks[num_masks++] = base_mask & ~kCpuHasAVX512BW;
   }
+  if (TestCpuFlag(kCpuHasAVX2)) {
+    cpu_masks[num_masks++] = base_mask & ~(kCpuHasAVX512BW | kCpuHasAVX2);
+  }
 #elif defined(__aarch64__)
   if (TestCpuFlag(kCpuHasSME)) {
     cpu_masks[num_masks++] = base_mask & ~kCpuHasSME;
@@ -5825,72 +5893,1337 @@ TEST_F(LibYUVPlanarTest, HalfRow_16_Opt) {
   align_buffer_page_end_16(src_pixels, kMaxPixels * 2);
   align_buffer_page_end_16(dst_pixels_opt, kMaxPixels);
   align_buffer_page_end_16(dst_pixels_c, kMaxPixels);
+  const uint16_t kEdgeVals[] = {0x0000u, 0x0001u, 0x7fffu,
+                                0x8000u, 0xfffeu, 0xffffu};
   for (int i = 0; i < kMaxPixels * 2; ++i) {
-    src_pixels[i] = static_cast<uint16_t>(fastrand());
+    src_pixels[i] =
+        (i < 12) ? kEdgeVals[i % 6] : static_cast<uint16_t>(fastrand());
   }
 
-  for (ptrdiff_t stride : {ptrdiff_t{0}, ptrdiff_t{kMaxPixels}}) {
-    for (int width = 1; width <= 129; ++width) {
-      memset(dst_pixels_opt, 0, kMaxPixels * 2);
-      memset(dst_pixels_c, 1, kMaxPixels * 2);
-      HalfRow_16_C(src_pixels, stride, dst_pixels_c, width);
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (ptrdiff_t stride :
+         {ptrdiff_t{0}, ptrdiff_t{kMaxPixels}, ptrdiff_t{-kMaxPixels}}) {
+      const uint16_t* src_row =
+          stride < 0 ? (src_pixels + kMaxPixels) : src_pixels;
+      for (int width = 1; width <= 129; ++width) {
+        memset(dst_pixels_opt, 0x5a, kMaxPixels * 2);
+        memset(dst_pixels_c, 0x5a, kMaxPixels * 2);
+        HalfRow_16_C(src_row, stride, dst_pixels_c, width);
+#if defined(HAS_HALFROW_16_AVX512BW)
+        if (TestCpuFlag(kCpuHasAVX512BW)) {
+          HalfRow_16_AVX512BW(src_row, stride, dst_pixels_opt, width);
+        } else
+#endif
 #if defined(HAS_HALFROW_16_AVX2)
-      if (TestCpuFlag(kCpuHasAVX2)) {
-        if (IS_ALIGNED(width, 16)) {
-          HalfRow_16_AVX2(src_pixels, stride, dst_pixels_opt, width);
-        } else {
-          HalfRow_16_Any_AVX2(src_pixels, stride, dst_pixels_opt, width);
-        }
-      } else
+            if (TestCpuFlag(kCpuHasAVX2)) {
+          if (IS_ALIGNED(width, 16)) {
+            HalfRow_16_AVX2(src_row, stride, dst_pixels_opt, width);
+          } else {
+            HalfRow_16_Any_AVX2(src_row, stride, dst_pixels_opt, width);
+          }
+        } else
 #endif
 #if defined(HAS_HALFROW_16_SME)
-          if (TestCpuFlag(kCpuHasSME)) {
-        HalfRow_16_SME(src_pixels, stride, dst_pixels_opt, width);
-      } else
+            if (TestCpuFlag(kCpuHasSME)) {
+          HalfRow_16_SME(src_row, stride, dst_pixels_opt, width);
+        } else
 #endif
 #if defined(HAS_HALFROW_16_SVE2)
-          if (TestCpuFlag(kCpuHasSVE2)) {
-        HalfRow_16_SVE2(src_pixels, stride, dst_pixels_opt, width);
-      } else
+            if (TestCpuFlag(kCpuHasSVE2)) {
+          HalfRow_16_SVE2(src_row, stride, dst_pixels_opt, width);
+        } else
 #endif
 #if defined(HAS_HALFROW_16_NEON)
-          if (TestCpuFlag(kCpuHasNEON)) {
-        if (IS_ALIGNED(width, 8)) {
-          HalfRow_16_NEON(src_pixels, stride, dst_pixels_opt, width);
-        } else {
-          HalfRow_16_Any_NEON(src_pixels, stride, dst_pixels_opt, width);
-        }
-      } else
+            if (TestCpuFlag(kCpuHasNEON)) {
+          if (IS_ALIGNED(width, 16)) {
+            HalfRow_16_NEON(src_row, stride, dst_pixels_opt, width);
+          } else {
+            HalfRow_16_Any_NEON(src_row, stride, dst_pixels_opt, width);
+          }
+        } else
 #endif
 #if defined(HAS_HALFROW_16_LASX)
-          if (TestCpuFlag(kCpuHasLASX)) {
-        if (IS_ALIGNED(width, 16)) {
-          HalfRow_16_LASX(src_pixels, stride, dst_pixels_opt, width);
-        } else {
-          HalfRow_16_Any_LASX(src_pixels, stride, dst_pixels_opt, width);
-        }
-      } else
+            if (TestCpuFlag(kCpuHasLASX)) {
+          if (IS_ALIGNED(width, 16)) {
+            HalfRow_16_LASX(src_row, stride, dst_pixels_opt, width);
+          } else {
+            HalfRow_16_Any_LASX(src_row, stride, dst_pixels_opt, width);
+          }
+        } else
 #endif
 #if defined(HAS_HALFROW_16_LSX)
-          if (TestCpuFlag(kCpuHasLSX)) {
-        if (IS_ALIGNED(width, 8)) {
-          HalfRow_16_LSX(src_pixels, stride, dst_pixels_opt, width);
-        } else {
-          HalfRow_16_Any_LSX(src_pixels, stride, dst_pixels_opt, width);
-        }
-      } else
+            if (TestCpuFlag(kCpuHasLSX)) {
+          if (IS_ALIGNED(width, 8)) {
+            HalfRow_16_LSX(src_row, stride, dst_pixels_opt, width);
+          } else {
+            HalfRow_16_Any_LSX(src_row, stride, dst_pixels_opt, width);
+          }
+        } else
 #endif
-      {
-        HalfRow_16_C(src_pixels, stride, dst_pixels_opt, width);
+#if defined(HAS_HALFROW_16_RVV)
+            if (TestCpuFlag(kCpuHasRVV)) {
+          HalfRow_16_RVV(src_row, stride, dst_pixels_opt, width);
+        } else
+#endif
+#if defined(HAS_HALFROW_16_WASMSIMD)
+            if (TestCpuFlag(kCpuHasWASMSIMD)) {
+          if (IS_ALIGNED(width, 8)) {
+            HalfRow_16_WASMSIMD(src_row, stride, dst_pixels_opt, width);
+          } else {
+            HalfRow_16_Any_WASMSIMD(src_row, stride, dst_pixels_opt, width);
+          }
+        } else
+#endif
+#if defined(HAS_HALFROW_16_HVX)
+            if (TestCpuFlag(kCpuHasHVX)) {
+          HalfRow_16_HVX(src_row, stride, dst_pixels_opt, width);
+        } else
+#endif
+        {
+          HalfRow_16_C(src_row, stride, dst_pixels_opt, width);
+        }
+        ASSERT_EQ(0, memcmp(dst_pixels_c, dst_pixels_opt, kMaxPixels * 2))
+            << "cpu_mask=" << cpu_mask << " stride=" << stride
+            << " width=" << width;
       }
-      ASSERT_EQ(0, memcmp(dst_pixels_c, dst_pixels_opt, width * 2))
-          << "stride=" << stride << " width=" << width;
     }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
   }
 
   free_aligned_buffer_page_end_16(src_pixels);
   free_aligned_buffer_page_end_16(dst_pixels_opt);
   free_aligned_buffer_page_end_16(dst_pixels_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfWidthRow_Opt) {
+  const int kMaxDst = 160;
+  align_buffer_page_end(src_pixels, kMaxDst * 2);
+  align_buffer_page_end(dst_pixels_opt, kMaxDst);
+  align_buffer_page_end(dst_pixels_c, kMaxDst);
+  MemRandomize(src_pixels, kMaxDst * 2);
+  src_pixels[0] = 0;
+  src_pixels[1] = 255;
+  src_pixels[2] = 255;
+  src_pixels[3] = 255;
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (int odd = 0; odd <= 1; ++odd) {
+      for (int width = 1; width <= 129; ++width) {
+        memset(dst_pixels_opt, 0x5a, kMaxDst);
+        memset(dst_pixels_c, 0x5a, kMaxDst);
+        if (!odd) {
+          HalfWidthRow_C(src_pixels, dst_pixels_c, width);
+#if defined(HAS_HALFWIDTHROW_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthRow_AVX512BW(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            if (IS_ALIGNED(width, 32)) {
+              HalfWidthRow_AVX2(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_Any_AVX2(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_SSSE3)
+              if (TestCpuFlag(kCpuHasSSSE3)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthRow_SSSE3(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_Any_SSSE3(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthRow_SME(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            if (IS_ALIGNED(width, 32)) {
+              HalfWidthRow_NEON(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_Any_NEON(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            if (IS_ALIGNED(width, 32)) {
+              HalfWidthRow_LASX(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_Any_LASX(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthRow_RVV(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthRow_WASMSIMD(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_Any_WASMSIMD(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthRow_HVX(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+          {
+            HalfWidthRow_C(src_pixels, dst_pixels_opt, width);
+          }
+        } else {
+          HalfWidthRow_Odd_C(src_pixels, dst_pixels_c, width);
+#if defined(HAS_HALFWIDTHROW_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthRow_Odd_AVX512BW(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            HalfWidthRow_Odd_AVX2(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_SSSE3)
+              if (TestCpuFlag(kCpuHasSSSE3)) {
+            HalfWidthRow_Odd_SSSE3(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthRow_Odd_SME(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            HalfWidthRow_Odd_NEON(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            HalfWidthRow_Odd_LASX(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthRow_Odd_RVV(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            HalfWidthRow_Odd_WASMSIMD(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthRow_Odd_HVX(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+          {
+            HalfWidthRow_Odd_C(src_pixels, dst_pixels_opt, width);
+          }
+        }
+        ASSERT_EQ(0, memcmp(dst_pixels_c, dst_pixels_opt, kMaxDst))
+            << "cpu_mask=" << cpu_mask << " odd=" << odd << " width=" << width;
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end(src_pixels);
+  free_aligned_buffer_page_end(dst_pixels_opt);
+  free_aligned_buffer_page_end(dst_pixels_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfWidthRow_16_Opt) {
+  const int kMaxDst = 160;
+  align_buffer_page_end_16(src_pixels, kMaxDst * 2);
+  align_buffer_page_end_16(dst_pixels_opt, kMaxDst);
+  align_buffer_page_end_16(dst_pixels_c, kMaxDst);
+  const uint16_t kEdgeVals[] = {0x0000u, 0xffffu, 0xffffu, 0xffffu,
+                                0x7fffu, 0x8000u, 0xfffeu, 0xffffu};
+  for (int i = 0; i < kMaxDst * 2; ++i) {
+    src_pixels[i] =
+        (i < 16) ? kEdgeVals[i % 8] : static_cast<uint16_t>(fastrand());
+  }
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (int odd = 0; odd <= 1; ++odd) {
+      for (int width = 1; width <= 129; ++width) {
+        memset(dst_pixels_opt, 0x5a, kMaxDst * 2);
+        memset(dst_pixels_c, 0x5a, kMaxDst * 2);
+        if (!odd) {
+          HalfWidthRow_16_C(src_pixels, dst_pixels_c, width);
+#if defined(HAS_HALFWIDTHROW_16_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthRow_16_AVX512BW(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthRow_16_AVX2(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_16_Any_AVX2(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthRow_16_SME(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthRow_16_NEON(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_16_Any_NEON(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthRow_16_LASX(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_16_Any_LASX(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthRow_16_RVV(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            if (IS_ALIGNED(width, 8)) {
+              HalfWidthRow_16_WASMSIMD(src_pixels, dst_pixels_opt, width);
+            } else {
+              HalfWidthRow_16_Any_WASMSIMD(src_pixels, dst_pixels_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthRow_16_HVX(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+          {
+            HalfWidthRow_16_C(src_pixels, dst_pixels_opt, width);
+          }
+        } else {
+          HalfWidthRow_16_Odd_C(src_pixels, dst_pixels_c, width);
+#if defined(HAS_HALFWIDTHROW_16_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthRow_16_Odd_AVX512BW(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            HalfWidthRow_16_Odd_AVX2(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthRow_16_Odd_SME(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            HalfWidthRow_16_Odd_NEON(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            HalfWidthRow_16_Odd_LASX(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthRow_16_Odd_RVV(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            HalfWidthRow_16_Odd_WASMSIMD(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthRow_16_Odd_HVX(src_pixels, dst_pixels_opt, width);
+          } else
+#endif
+          {
+            HalfWidthRow_16_Odd_C(src_pixels, dst_pixels_opt, width);
+          }
+        }
+        ASSERT_EQ(0, memcmp(dst_pixels_c, dst_pixels_opt, kMaxDst * 2))
+            << "cpu_mask=" << cpu_mask << " odd=" << odd << " width=" << width;
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end_16(src_pixels);
+  free_aligned_buffer_page_end_16(dst_pixels_opt);
+  free_aligned_buffer_page_end_16(dst_pixels_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfWidthUVRow_Opt) {
+  const int kMaxDst = 160;
+  align_buffer_page_end(src_uv, kMaxDst * 4);
+  align_buffer_page_end(dst_uv_opt, kMaxDst * 2);
+  align_buffer_page_end(dst_uv_c, kMaxDst * 2);
+  MemRandomize(src_uv, kMaxDst * 4);
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (int odd = 0; odd <= 1; ++odd) {
+      for (int width = 1; width <= 129; ++width) {
+        memset(dst_uv_opt, 0x5a, kMaxDst * 2);
+        memset(dst_uv_c, 0x5a, kMaxDst * 2);
+        if (!odd) {
+          HalfWidthUVRow_C(src_uv, dst_uv_c, width);
+#if defined(HAS_HALFWIDTHUVROW_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthUVRow_AVX512BW(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthUVRow_AVX2(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_Any_AVX2(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_SSSE3)
+              if (TestCpuFlag(kCpuHasSSSE3)) {
+            if (IS_ALIGNED(width, 8)) {
+              HalfWidthUVRow_SSSE3(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_Any_SSSE3(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthUVRow_SME(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthUVRow_NEON(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_Any_NEON(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            if (IS_ALIGNED(width, 16)) {
+              HalfWidthUVRow_LASX(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_Any_LASX(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthUVRow_RVV(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            if (IS_ALIGNED(width, 8)) {
+              HalfWidthUVRow_WASMSIMD(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_Any_WASMSIMD(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthUVRow_HVX(src_uv, dst_uv_opt, width);
+          } else
+#endif
+          {
+            HalfWidthUVRow_C(src_uv, dst_uv_opt, width);
+          }
+        } else {
+          HalfWidthUVRow_Odd_C(src_uv, dst_uv_c, width);
+#if defined(HAS_HALFWIDTHUVROW_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthUVRow_Odd_AVX512BW(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            HalfWidthUVRow_Odd_AVX2(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_SSSE3)
+              if (TestCpuFlag(kCpuHasSSSE3)) {
+            HalfWidthUVRow_Odd_SSSE3(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthUVRow_Odd_SME(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            HalfWidthUVRow_Odd_NEON(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            HalfWidthUVRow_Odd_LASX(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthUVRow_Odd_RVV(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            HalfWidthUVRow_Odd_WASMSIMD(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthUVRow_Odd_HVX(src_uv, dst_uv_opt, width);
+          } else
+#endif
+          {
+            HalfWidthUVRow_Odd_C(src_uv, dst_uv_opt, width);
+          }
+        }
+        ASSERT_EQ(0, memcmp(dst_uv_c, dst_uv_opt, kMaxDst * 2))
+            << "cpu_mask=" << cpu_mask << " odd=" << odd << " width=" << width;
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end(src_uv);
+  free_aligned_buffer_page_end(dst_uv_opt);
+  free_aligned_buffer_page_end(dst_uv_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfWidthUVRow_16_Opt) {
+  const int kMaxDst = 160;
+  align_buffer_page_end_16(src_uv, kMaxDst * 4);
+  align_buffer_page_end_16(dst_uv_opt, kMaxDst * 2);
+  align_buffer_page_end_16(dst_uv_c, kMaxDst * 2);
+  const uint16_t kEdgeVals[] = {0x0000u, 0xffffu, 0xffffu, 0xffffu,
+                                0x7fffu, 0x8000u, 0xfffeu, 0xffffu};
+  for (int i = 0; i < kMaxDst * 4; ++i) {
+    src_uv[i] = (i < 16) ? kEdgeVals[i % 8] : static_cast<uint16_t>(fastrand());
+  }
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (int odd = 0; odd <= 1; ++odd) {
+      for (int width = 1; width <= 129; ++width) {
+        memset(dst_uv_opt, 0x5a, kMaxDst * 4);
+        memset(dst_uv_c, 0x5a, kMaxDst * 4);
+        if (!odd) {
+          HalfWidthUVRow_16_C(src_uv, dst_uv_c, width);
+#if defined(HAS_HALFWIDTHUVROW_16_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthUVRow_16_AVX512BW(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            if (IS_ALIGNED(width, 8)) {
+              HalfWidthUVRow_16_AVX2(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_16_Any_AVX2(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthUVRow_16_SME(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            if (IS_ALIGNED(width, 8)) {
+              HalfWidthUVRow_16_NEON(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_16_Any_NEON(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            if (IS_ALIGNED(width, 8)) {
+              HalfWidthUVRow_16_LASX(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_16_Any_LASX(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthUVRow_16_RVV(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            if (IS_ALIGNED(width, 4)) {
+              HalfWidthUVRow_16_WASMSIMD(src_uv, dst_uv_opt, width);
+            } else {
+              HalfWidthUVRow_16_Any_WASMSIMD(src_uv, dst_uv_opt, width);
+            }
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthUVRow_16_HVX(src_uv, dst_uv_opt, width);
+          } else
+#endif
+          {
+            HalfWidthUVRow_16_C(src_uv, dst_uv_opt, width);
+          }
+        } else {
+          HalfWidthUVRow_16_Odd_C(src_uv, dst_uv_c, width);
+#if defined(HAS_HALFWIDTHUVROW_16_AVX512BW)
+          if (TestCpuFlag(kCpuHasAVX512BW)) {
+            HalfWidthUVRow_16_Odd_AVX512BW(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_AVX2)
+              if (TestCpuFlag(kCpuHasAVX2)) {
+            HalfWidthUVRow_16_Odd_AVX2(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_SME)
+              if (TestCpuFlag(kCpuHasSME)) {
+            HalfWidthUVRow_16_Odd_SME(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_NEON)
+              if (TestCpuFlag(kCpuHasNEON)) {
+            HalfWidthUVRow_16_Odd_NEON(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_LASX)
+              if (TestCpuFlag(kCpuHasLASX)) {
+            HalfWidthUVRow_16_Odd_LASX(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_RVV)
+              if (TestCpuFlag(kCpuHasRVV)) {
+            HalfWidthUVRow_16_Odd_RVV(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_WASMSIMD)
+              if (TestCpuFlag(kCpuHasWASMSIMD)) {
+            HalfWidthUVRow_16_Odd_WASMSIMD(src_uv, dst_uv_opt, width);
+          } else
+#endif
+#if defined(HAS_HALFWIDTHUVROW_16_HVX)
+              if (TestCpuFlag(kCpuHasHVX)) {
+            HalfWidthUVRow_16_Odd_HVX(src_uv, dst_uv_opt, width);
+          } else
+#endif
+          {
+            HalfWidthUVRow_16_Odd_C(src_uv, dst_uv_opt, width);
+          }
+        }
+        ASSERT_EQ(0, memcmp(dst_uv_c, dst_uv_opt, kMaxDst * 4))
+            << "cpu_mask=" << cpu_mask << " odd=" << odd << " width=" << width;
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end_16(src_uv);
+  free_aligned_buffer_page_end_16(dst_uv_opt);
+  free_aligned_buffer_page_end_16(dst_uv_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfBoxRow_Opt) {
+  const int kMaxDst = 160;
+  const int kSrcStride = kMaxDst * 2;
+  align_buffer_page_end(src_pixels, kSrcStride * 2);
+  align_buffer_page_end(dst_pixels_opt, kMaxDst);
+  align_buffer_page_end(dst_pixels_c, kMaxDst);
+  MemRandomize(src_pixels, kSrcStride * 2);
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (ptrdiff_t stride :
+         {ptrdiff_t{0}, ptrdiff_t{kSrcStride}, ptrdiff_t{-kSrcStride}}) {
+      const uint8_t* src_row =
+          stride < 0 ? (src_pixels + kSrcStride) : src_pixels;
+      for (int odd = 0; odd <= 1; ++odd) {
+        for (int width = 1; width <= 129; ++width) {
+          memset(dst_pixels_opt, 0x5a, kMaxDst);
+          memset(dst_pixels_c, 0x5a, kMaxDst);
+          if (!odd) {
+            HalfBoxRow_C(src_row, stride, dst_pixels_c, width);
+#if defined(HAS_HALFBOXROW_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxRow_AVX512BW(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              if (IS_ALIGNED(width, 32)) {
+                HalfBoxRow_AVX2(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_Any_AVX2(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_SSSE3)
+                if (TestCpuFlag(kCpuHasSSSE3)) {
+              if (IS_ALIGNED(width, 16)) {
+                HalfBoxRow_SSSE3(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_Any_SSSE3(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxRow_SME(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              if (IS_ALIGNED(width, 16)) {
+                HalfBoxRow_NEON(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_Any_NEON(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              if (IS_ALIGNED(width, 32)) {
+                HalfBoxRow_LASX(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_Any_LASX(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxRow_RVV(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              if (IS_ALIGNED(width, 16)) {
+                HalfBoxRow_WASMSIMD(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_Any_WASMSIMD(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxRow_HVX(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+            {
+              HalfBoxRow_C(src_row, stride, dst_pixels_opt, width);
+            }
+          } else {
+            HalfBoxRow_Odd_C(src_row, stride, dst_pixels_c, width);
+#if defined(HAS_HALFBOXROW_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxRow_Odd_AVX512BW(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              HalfBoxRow_Odd_AVX2(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_SSSE3)
+                if (TestCpuFlag(kCpuHasSSSE3)) {
+              HalfBoxRow_Odd_SSSE3(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxRow_Odd_SME(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              HalfBoxRow_Odd_NEON(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              HalfBoxRow_Odd_LASX(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxRow_Odd_RVV(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              HalfBoxRow_Odd_WASMSIMD(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxRow_Odd_HVX(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+            {
+              HalfBoxRow_Odd_C(src_row, stride, dst_pixels_opt, width);
+            }
+          }
+          ASSERT_EQ(0, memcmp(dst_pixels_c, dst_pixels_opt, kMaxDst))
+              << "cpu_mask=" << cpu_mask << " stride=" << stride
+              << " odd=" << odd << " width=" << width;
+        }
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end(src_pixels);
+  free_aligned_buffer_page_end(dst_pixels_opt);
+  free_aligned_buffer_page_end(dst_pixels_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfBoxRow_16_Opt) {
+  const int kMaxDst = 160;
+  const int kSrcStride = kMaxDst * 2;
+  align_buffer_page_end_16(src_pixels, kSrcStride * 2);
+  align_buffer_page_end_16(dst_pixels_opt, kMaxDst);
+  align_buffer_page_end_16(dst_pixels_c, kMaxDst);
+  const uint16_t kEdgeVals[] = {0xffffu, 0xffffu, 0x0000u, 0xffffu,
+                                0x7fffu, 0x8000u, 0xfffeu, 0xffffu};
+  for (int i = 0; i < kSrcStride * 2; ++i) {
+    const int col = i % kSrcStride;
+    src_pixels[i] =
+        (col < 16) ? kEdgeVals[col % 8] : static_cast<uint16_t>(fastrand());
+  }
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (ptrdiff_t stride :
+         {ptrdiff_t{0}, ptrdiff_t{kSrcStride}, ptrdiff_t{-kSrcStride}}) {
+      const uint16_t* src_row =
+          stride < 0 ? (src_pixels + kSrcStride) : src_pixels;
+      for (int odd = 0; odd <= 1; ++odd) {
+        for (int width = 1; width <= 129; ++width) {
+          memset(dst_pixels_opt, 0x5a, kMaxDst * 2);
+          memset(dst_pixels_c, 0x5a, kMaxDst * 2);
+          if (!odd) {
+            HalfBoxRow_16_C(src_row, stride, dst_pixels_c, width);
+#if defined(HAS_HALFBOXROW_16_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxRow_16_AVX512BW(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              if (IS_ALIGNED(width, 16)) {
+                HalfBoxRow_16_AVX2(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_16_Any_AVX2(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxRow_16_SME(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxRow_16_NEON(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_16_Any_NEON(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              if (IS_ALIGNED(width, 16)) {
+                HalfBoxRow_16_LASX(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_16_Any_LASX(src_row, stride, dst_pixels_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxRow_16_RVV(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxRow_16_WASMSIMD(src_row, stride, dst_pixels_opt, width);
+              } else {
+                HalfBoxRow_16_Any_WASMSIMD(src_row, stride, dst_pixels_opt,
+                                           width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxRow_16_HVX(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+            {
+              HalfBoxRow_16_C(src_row, stride, dst_pixels_opt, width);
+            }
+          } else {
+            HalfBoxRow_16_Odd_C(src_row, stride, dst_pixels_c, width);
+#if defined(HAS_HALFBOXROW_16_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxRow_16_Odd_AVX512BW(src_row, stride, dst_pixels_opt,
+                                         width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              HalfBoxRow_16_Odd_AVX2(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxRow_16_Odd_SME(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              HalfBoxRow_16_Odd_NEON(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              HalfBoxRow_16_Odd_LASX(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxRow_16_Odd_RVV(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              HalfBoxRow_16_Odd_WASMSIMD(src_row, stride, dst_pixels_opt,
+                                         width);
+            } else
+#endif
+#if defined(HAS_HALFBOXROW_16_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxRow_16_Odd_HVX(src_row, stride, dst_pixels_opt, width);
+            } else
+#endif
+            {
+              HalfBoxRow_16_Odd_C(src_row, stride, dst_pixels_opt, width);
+            }
+          }
+          ASSERT_EQ(0, memcmp(dst_pixels_c, dst_pixels_opt, kMaxDst * 2))
+              << "cpu_mask=" << cpu_mask << " stride=" << stride
+              << " odd=" << odd << " width=" << width;
+        }
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end_16(src_pixels);
+  free_aligned_buffer_page_end_16(dst_pixels_opt);
+  free_aligned_buffer_page_end_16(dst_pixels_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfBoxUVRow_Opt) {
+  const int kMaxDst = 160;
+  const int kSrcStride = kMaxDst * 4;
+  align_buffer_page_end(src_uv, kSrcStride * 2);
+  align_buffer_page_end(dst_uv_opt, kMaxDst * 2);
+  align_buffer_page_end(dst_uv_c, kMaxDst * 2);
+  MemRandomize(src_uv, kSrcStride * 2);
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (ptrdiff_t stride :
+         {ptrdiff_t{0}, ptrdiff_t{kSrcStride}, ptrdiff_t{-kSrcStride}}) {
+      const uint8_t* src_row = stride < 0 ? (src_uv + kSrcStride) : src_uv;
+      for (int odd = 0; odd <= 1; ++odd) {
+        for (int width = 1; width <= 129; ++width) {
+          memset(dst_uv_opt, 0x5a, kMaxDst * 2);
+          memset(dst_uv_c, 0x5a, kMaxDst * 2);
+          if (!odd) {
+            HalfBoxUVRow_C(src_row, stride, dst_uv_c, width);
+#if defined(HAS_HALFBOXUVROW_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxUVRow_AVX512BW(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxUVRow_AVX2(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_Any_AVX2(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_SSSE3)
+                if (TestCpuFlag(kCpuHasSSSE3)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxUVRow_SSSE3(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_Any_SSSE3(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxUVRow_SME(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxUVRow_NEON(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_Any_NEON(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              if (IS_ALIGNED(width, 16)) {
+                HalfBoxUVRow_LASX(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_Any_LASX(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxUVRow_RVV(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxUVRow_WASMSIMD(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_Any_WASMSIMD(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxUVRow_HVX(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+            {
+              HalfBoxUVRow_C(src_row, stride, dst_uv_opt, width);
+            }
+          } else {
+            HalfBoxUVRow_Odd_C(src_row, stride, dst_uv_c, width);
+#if defined(HAS_HALFBOXUVROW_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxUVRow_Odd_AVX512BW(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              HalfBoxUVRow_Odd_AVX2(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_SSSE3)
+                if (TestCpuFlag(kCpuHasSSSE3)) {
+              HalfBoxUVRow_Odd_SSSE3(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxUVRow_Odd_SME(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              HalfBoxUVRow_Odd_NEON(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              HalfBoxUVRow_Odd_LASX(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxUVRow_Odd_RVV(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              HalfBoxUVRow_Odd_WASMSIMD(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxUVRow_Odd_HVX(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+            {
+              HalfBoxUVRow_Odd_C(src_row, stride, dst_uv_opt, width);
+            }
+          }
+          ASSERT_EQ(0, memcmp(dst_uv_c, dst_uv_opt, kMaxDst * 2))
+              << "cpu_mask=" << cpu_mask << " stride=" << stride
+              << " odd=" << odd << " width=" << width;
+        }
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end(src_uv);
+  free_aligned_buffer_page_end(dst_uv_opt);
+  free_aligned_buffer_page_end(dst_uv_c);
+}
+
+TEST_F(LibYUVPlanarTest, HalfBoxUVRow_16_Opt) {
+  const int kMaxDst = 160;
+  const int kSrcStride = kMaxDst * 4;
+  align_buffer_page_end_16(src_uv, kSrcStride * 2);
+  align_buffer_page_end_16(dst_uv_opt, kMaxDst * 2);
+  align_buffer_page_end_16(dst_uv_c, kMaxDst * 2);
+  const uint16_t kEdgeVals[] = {0xffffu, 0xffffu, 0xffffu, 0xffffu,
+                                0x7fffu, 0x8000u, 0x0000u, 0xfffeu};
+  for (int i = 0; i < kSrcStride * 2; ++i) {
+    const int col = i % kSrcStride;
+    src_uv[i] =
+        (col < 16) ? kEdgeVals[col % 8] : static_cast<uint16_t>(fastrand());
+  }
+
+  int cpu_masks[4];
+  const int num_masks = GetHalfRowCpuMasks(benchmark_cpu_info_, cpu_masks);
+  for (int m = 0; m < num_masks; ++m) {
+    const int cpu_mask = cpu_masks[m];
+    if (m > 0) {
+      MaskCpuFlags(cpu_mask);
+    }
+    for (ptrdiff_t stride :
+         {ptrdiff_t{0}, ptrdiff_t{kSrcStride}, ptrdiff_t{-kSrcStride}}) {
+      const uint16_t* src_row = stride < 0 ? (src_uv + kSrcStride) : src_uv;
+      for (int odd = 0; odd <= 1; ++odd) {
+        for (int width = 1; width <= 129; ++width) {
+          memset(dst_uv_opt, 0x5a, kMaxDst * 4);
+          memset(dst_uv_c, 0x5a, kMaxDst * 4);
+          if (!odd) {
+            HalfBoxUVRow_16_C(src_row, stride, dst_uv_c, width);
+#if defined(HAS_HALFBOXUVROW_16_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxUVRow_16_AVX512BW(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxUVRow_16_AVX2(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_16_Any_AVX2(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxUVRow_16_SME(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              if (IS_ALIGNED(width, 4)) {
+                HalfBoxUVRow_16_NEON(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_16_Any_NEON(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              if (IS_ALIGNED(width, 8)) {
+                HalfBoxUVRow_16_LASX(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_16_Any_LASX(src_row, stride, dst_uv_opt, width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxUVRow_16_RVV(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              if (IS_ALIGNED(width, 4)) {
+                HalfBoxUVRow_16_WASMSIMD(src_row, stride, dst_uv_opt, width);
+              } else {
+                HalfBoxUVRow_16_Any_WASMSIMD(src_row, stride, dst_uv_opt,
+                                             width);
+              }
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxUVRow_16_HVX(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+            {
+              HalfBoxUVRow_16_C(src_row, stride, dst_uv_opt, width);
+            }
+          } else {
+            HalfBoxUVRow_16_Odd_C(src_row, stride, dst_uv_c, width);
+#if defined(HAS_HALFBOXUVROW_16_AVX512BW)
+            if (TestCpuFlag(kCpuHasAVX512BW)) {
+              HalfBoxUVRow_16_Odd_AVX512BW(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_AVX2)
+                if (TestCpuFlag(kCpuHasAVX2)) {
+              HalfBoxUVRow_16_Odd_AVX2(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_SME)
+                if (TestCpuFlag(kCpuHasSME)) {
+              HalfBoxUVRow_16_Odd_SME(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_NEON)
+                if (TestCpuFlag(kCpuHasNEON)) {
+              HalfBoxUVRow_16_Odd_NEON(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_LASX)
+                if (TestCpuFlag(kCpuHasLASX)) {
+              HalfBoxUVRow_16_Odd_LASX(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_RVV)
+                if (TestCpuFlag(kCpuHasRVV)) {
+              HalfBoxUVRow_16_Odd_RVV(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_WASMSIMD)
+                if (TestCpuFlag(kCpuHasWASMSIMD)) {
+              HalfBoxUVRow_16_Odd_WASMSIMD(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+#if defined(HAS_HALFBOXUVROW_16_HVX)
+                if (TestCpuFlag(kCpuHasHVX)) {
+              HalfBoxUVRow_16_Odd_HVX(src_row, stride, dst_uv_opt, width);
+            } else
+#endif
+            {
+              HalfBoxUVRow_16_Odd_C(src_row, stride, dst_uv_opt, width);
+            }
+          }
+          ASSERT_EQ(0, memcmp(dst_uv_c, dst_uv_opt, kMaxDst * 4))
+              << "cpu_mask=" << cpu_mask << " stride=" << stride
+              << " odd=" << odd << " width=" << width;
+        }
+      }
+    }
+  }
+  if (num_masks > 1) {
+    MaskCpuFlags(benchmark_cpu_info_);
+  }
+
+  free_aligned_buffer_page_end_16(src_uv);
+  free_aligned_buffer_page_end_16(dst_uv_opt);
+  free_aligned_buffer_page_end_16(dst_uv_c);
 }
 
 TEST_F(LibYUVPlanarTest, HalfWidthRow_16To8_Odd_Opt) {
@@ -5907,16 +7240,52 @@ TEST_F(LibYUVPlanarTest, HalfWidthRow_16To8_Odd_Opt) {
       memset(dst_pixels_opt, 0, kMaxPixels);
       memset(dst_pixels_c, 1, kMaxPixels);
       HalfWidthRow_16To8_Odd_C(src_pixels, stride, dst_pixels_c, 16384, width);
+#if defined(HAS_HALFWIDTHROW_16TO8_AVX512BW)
+      if (TestCpuFlag(kCpuHasAVX512BW)) {
+        HalfWidthRow_16To8_Odd_AVX512BW(src_pixels, stride, dst_pixels_opt,
+                                        16384, width);
+      } else
+#endif
 #if defined(HAS_HALFWIDTHROW_16TO8_ODD_AVX2)
-      if (TestCpuFlag(kCpuHasAVX2)) {
+          if (TestCpuFlag(kCpuHasAVX2)) {
         HalfWidthRow_16To8_Odd_AVX2(src_pixels, stride, dst_pixels_opt, 16384,
                                     width);
+      } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_SME)
+          if (TestCpuFlag(kCpuHasSME)) {
+        HalfWidthRow_16To8_Odd_SME(src_pixels, stride, dst_pixels_opt, 16384,
+                                   width);
       } else
 #endif
 #if defined(HAS_HALFWIDTHROW_16TO8_NEON)
           if (TestCpuFlag(kCpuHasNEON)) {
         HalfWidthRow_16To8_Odd_NEON(src_pixels, stride, dst_pixels_opt, 16384,
                                     width);
+      } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_RVV)
+          if (TestCpuFlag(kCpuHasRVV)) {
+        HalfWidthRow_16To8_Odd_RVV(src_pixels, stride, dst_pixels_opt, 16384,
+                                   width);
+      } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_HVX)
+          if (TestCpuFlag(kCpuHasHVX)) {
+        HalfWidthRow_16To8_Odd_HVX(src_pixels, stride, dst_pixels_opt, 16384,
+                                   width);
+      } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_LASX)
+          if (TestCpuFlag(kCpuHasLASX)) {
+        HalfWidthRow_16To8_Odd_LASX(src_pixels, stride, dst_pixels_opt, 16384,
+                                    width);
+      } else
+#endif
+#if defined(HAS_HALFWIDTHROW_16TO8_WASMSIMD)
+          if (TestCpuFlag(kCpuHasWASMSIMD)) {
+        HalfWidthRow_16To8_Odd_WASMSIMD(src_pixels, stride, dst_pixels_opt,
+                                        16384, width);
       } else
 #endif
       {
