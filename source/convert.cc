@@ -1436,7 +1436,7 @@ int I010ToNV12(const uint16_t* src_y,
 #if defined(HAS_CONVERT16TO8ROW_LSX)
   if (TestCpuFlag(kCpuHasLSX)) {
     Convert16To8Row = Convert16To8Row_Any_LSX;
-    if (IS_ALIGNED(width, 16)) {
+    if (IS_ALIGNED(halfwidth, 16)) {
       Convert16To8Row = Convert16To8Row_LSX;
     }
   }
@@ -1444,7 +1444,7 @@ int I010ToNV12(const uint16_t* src_y,
 #if defined(HAS_CONVERT16TO8ROW_LASX)
   if (TestCpuFlag(kCpuHasLASX)) {
     Convert16To8Row = Convert16To8Row_Any_LASX;
-    if (IS_ALIGNED(width, 32)) {
+    if (IS_ALIGNED(halfwidth, 32)) {
       Convert16To8Row = Convert16To8Row_LASX;
     }
   }
