@@ -1593,69 +1593,6 @@ TEST_F(LibYUVPlanarTest, I420Blend_Invert) {
                 disable_cpu_flags_, benchmark_cpu_info_, -1, 0);
 }
 
-#ifdef ENABLE_ROW_TESTS
-TEST_F(LibYUVPlanarTest, TestAffine) {
-  SIMD_ALIGNED(uint8_t orig_pixels_0[2][1280][4]);
-  SIMD_ALIGNED(uint8_t interpolate_pixels_C[1280][4]);
-
-  for (int r = 0; r < 2; ++r) {
-    for (int i = 0; i < 1280; ++i) {
-      for (int j = 0; j < 4; ++j) {
-        orig_pixels_0[r][i][j] = i + r * 17;
-      }
-    }
-  }
-
-  float uv_step[4] = {0.f, 0.f, 0.75f, 1.f / 1280.f};
-  const int stride = 1280 * 4;
-
-  ARGBAffineRow_C(&orig_pixels_0[0][0][0], stride, &interpolate_pixels_C[0][0],
-                  uv_step, 1280);
-  ASSERT_EQ(0u, interpolate_pixels_C[0][0]);
-  ASSERT_EQ(96u, interpolate_pixels_C[128][0]);
-  ASSERT_EQ(191u, interpolate_pixels_C[255][3]);
-
-#if defined(HAS_ARGBAFFINEROW_AVX2)
-  int has_avx2 = TestCpuFlag(kCpuHasAVX2);
-  if (has_avx2) {
-    SIMD_ALIGNED(uint8_t interpolate_pixels_Opt[1280][4]);
-    ARGBAffineRow_AVX2(&orig_pixels_0[0][0][0], stride,
-                       &interpolate_pixels_Opt[0][0], uv_step, 1280);
-    ASSERT_EQ(0,
-              memcmp(interpolate_pixels_Opt, interpolate_pixels_C, 1280 * 4));
-    ARGBAffineRow_AVX2(&orig_pixels_0[0][0][0], stride,
-                       &interpolate_pixels_Opt[0][0], uv_step, 1279);
-    ASSERT_EQ(0,
-              memcmp(interpolate_pixels_Opt, interpolate_pixels_C, 1279 * 4));
-
-    for (int i = 0; i < benchmark_pixels_div1280_; ++i) {
-      ARGBAffineRow_AVX2(&orig_pixels_0[0][0][0], stride,
-                         &interpolate_pixels_Opt[0][0], uv_step, 1280);
-    }
-  }
-#endif
-#if defined(HAS_ARGBAFFINEROW_NEON)
-  int has_neon = TestCpuFlag(kCpuHasNEON);
-  if (has_neon) {
-    SIMD_ALIGNED(uint8_t interpolate_pixels_Opt[1280][4]);
-    ARGBAffineRow_NEON(&orig_pixels_0[0][0][0], stride,
-                       &interpolate_pixels_Opt[0][0], uv_step, 1280);
-    ASSERT_EQ(0,
-              memcmp(interpolate_pixels_Opt, interpolate_pixels_C, 1280 * 4));
-    ARGBAffineRow_NEON(&orig_pixels_0[0][0][0], stride,
-                       &interpolate_pixels_Opt[0][0], uv_step, 1279);
-    ASSERT_EQ(0,
-              memcmp(interpolate_pixels_Opt, interpolate_pixels_C, 1279 * 4));
-
-    for (int i = 0; i < benchmark_pixels_div1280_; ++i) {
-      ARGBAffineRow_NEON(&orig_pixels_0[0][0][0], stride,
-                         &interpolate_pixels_Opt[0][0], uv_step, 1280);
-    }
-  }
-#endif
-}
-#endif  // ENABLE_ROW_TESTS
-
 static int TestCopyPlane(int benchmark_width,
                          int benchmark_height,
                          int benchmark_iterations,

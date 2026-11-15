@@ -247,7 +247,6 @@ extern "C" {
 #define HAS_ARGB1555TOYROW_AVX2
 #define HAS_ARGB4444TOUVROW_AVX2
 #define HAS_ARGB4444TOYROW_AVX2
-#define HAS_ARGBAFFINEROW_AVX2
 #define HAS_ARGBCOLORMATRIXROW_AVX2
 #define HAS_ARGBCOLORTABLEROW_AVX2
 #define HAS_ARGBLUMACOLORTABLEROW_AVX2
@@ -373,7 +372,6 @@ extern "C" {
 #define HAS_ARGB1555TOYROW_AVX2
 #define HAS_ARGB4444TOUVROW_AVX2
 #define HAS_ARGB4444TOYROW_AVX2
-#define HAS_ARGBAFFINEROW_AVX2
 #define HAS_ARGBCOLORMATRIXROW_AVX2
 #define HAS_ARGBCOLORTABLEROW_AVX2
 #define HAS_ARGBLUMACOLORTABLEROW_AVX2
@@ -824,7 +822,6 @@ extern "C" {
 
 // Effects:
 #define HAS_ARGBADDROW_NEON
-#define HAS_ARGBAFFINEROW_NEON
 #define HAS_ARGBALPHABLENDROW_NEON
 #define HAS_ARGBATTENUATEROW_NEON
 #define HAS_ARGBBLENDROW_NEON
@@ -8606,25 +8603,6 @@ void ComputeCumulativeSumRow_C(const uint8_t* row,
                                int32_t* cumsum,
                                const int32_t* previous_cumsum,
                                int width);
-
-LIBYUV_API
-void ARGBAffineRow_C(const uint8_t* src_argb,
-                     int src_argb_stride,
-                     uint8_t* dst_argb,
-                     const float* uv_dudv,
-                     int width);
-LIBYUV_API
-void ARGBAffineRow_AVX2(const uint8_t* src_argb,
-                        int src_argb_stride,
-                        uint8_t* dst_argb,
-                        const float* src_dudv,
-                        int width);
-LIBYUV_API
-void ARGBAffineRow_NEON(const uint8_t* src_argb,
-                        int src_argb_stride,
-                        uint8_t* dst_argb,
-                        const float* src_dudv,
-                        int width);
 
 // Used for I420Scale, ARGBScale, and ARGBInterpolate.
 void InterpolateRow_C(uint8_t* dst_ptr,
