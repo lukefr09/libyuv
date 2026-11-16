@@ -1087,10 +1087,14 @@ void ARGBColorTableRow_C(uint8_t* dst_argb,
     int g = dst_argb[1];
     int r = dst_argb[2];
     int a = dst_argb[3];
-    dst_argb[0] = table_argb[b * 4 + 0];
-    dst_argb[1] = table_argb[g * 4 + 1];
-    dst_argb[2] = table_argb[r * 4 + 2];
-    dst_argb[3] = table_argb[a * 4 + 3];
+    uint8_t b_out = table_argb[b * 4 + 0];
+    uint8_t g_out = table_argb[g * 4 + 1];
+    uint8_t r_out = table_argb[r * 4 + 2];
+    uint8_t a_out = table_argb[a * 4 + 3];
+    dst_argb[0] = b_out;
+    dst_argb[1] = g_out;
+    dst_argb[2] = r_out;
+    dst_argb[3] = a_out;
     dst_argb += 4;
   }
 }
@@ -1104,9 +1108,12 @@ void RGBColorTableRow_C(uint8_t* dst_argb,
     int b = dst_argb[0];
     int g = dst_argb[1];
     int r = dst_argb[2];
-    dst_argb[0] = table_argb[b * 4 + 0];
-    dst_argb[1] = table_argb[g * 4 + 1];
-    dst_argb[2] = table_argb[r * 4 + 2];
+    uint8_t b_out = table_argb[b * 4 + 0];
+    uint8_t g_out = table_argb[g * 4 + 1];
+    uint8_t r_out = table_argb[r * 4 + 2];
+    dst_argb[0] = b_out;
+    dst_argb[1] = g_out;
+    dst_argb[2] = r_out;
     dst_argb += 4;
   }
 }
@@ -3672,29 +3679,6 @@ void CumulativeSumToAverageRow_C(const int32_t* tl,
   }
 }
 
-// Copy pixels from rotated source to destination row with a slope.
-LIBYUV_API
-void ARGBAffineRow_C(const uint8_t* src_argb,
-                     int src_argb_stride,
-                     uint8_t* dst_argb,
-                     const float* uv_dudv,
-                     int width) {
-  int i;
-  // Render a row of pixels from source into a buffer.
-  float uv[2];
-  uv[0] = uv_dudv[0];
-  uv[1] = uv_dudv[1];
-  for (i = 0; i < width; ++i) {
-    int x = (int)(uv[0]);
-    int y = (int)(uv[1]);
-    memcpy(dst_argb,
-           src_argb + (ptrdiff_t)y * src_argb_stride + (ptrdiff_t)x * 4, 4);
-    dst_argb += 4;
-    uv[0] += uv_dudv[2];
-    uv[1] += uv_dudv[3];
-  }
-}
-
 // Blend 2 rows into 1.
 void HalfRow_C(const uint8_t* src_uv,
                ptrdiff_t src_uv_stride,
@@ -4240,33 +4224,47 @@ void ARGBLumaColorTableRow_C(const uint8_t* src_argb,
   int i;
   for (i = 0; i < width - 1; i += 2) {
     // Luminance in rows, color values in columns.
-    const uint8_t* luma0 =
-        ((src_argb[0] * bc + src_argb[1] * gc + src_argb[2] * rc) & 0x7F00u) +
-        luma;
-    const uint8_t* luma1;
-    dst_argb[0] = luma0[src_argb[0]];
-    dst_argb[1] = luma0[src_argb[1]];
-    dst_argb[2] = luma0[src_argb[2]];
-    dst_argb[3] = src_argb[3];
-    luma1 =
-        ((src_argb[4] * bc + src_argb[5] * gc + src_argb[6] * rc) & 0x7F00u) +
-        luma;
-    dst_argb[4] = luma1[src_argb[4]];
-    dst_argb[5] = luma1[src_argb[5]];
-    dst_argb[6] = luma1[src_argb[6]];
-    dst_argb[7] = src_argb[7];
+    uint32_t b0 = src_argb[0];
+    uint32_t g0 = src_argb[1];
+    uint32_t r0 = src_argb[2];
+    uint8_t a0 = src_argb[3];
+    uint32_t b1 = src_argb[4];
+    uint32_t g1 = src_argb[5];
+    uint32_t r1 = src_argb[6];
+    uint8_t a1 = src_argb[7];
+    const uint8_t* luma0 = ((b0 * bc + g0 * gc + r0 * rc) & 0x7F00u) + luma;
+    const uint8_t* luma1 = ((b1 * bc + g1 * gc + r1 * rc) & 0x7F00u) + luma;
+    uint8_t out0 = luma0[b0];
+    uint8_t out1 = luma0[g0];
+    uint8_t out2 = luma0[r0];
+    uint8_t out4 = luma1[b1];
+    uint8_t out5 = luma1[g1];
+    uint8_t out6 = luma1[r1];
+    dst_argb[0] = out0;
+    dst_argb[1] = out1;
+    dst_argb[2] = out2;
+    dst_argb[3] = a0;
+    dst_argb[4] = out4;
+    dst_argb[5] = out5;
+    dst_argb[6] = out6;
+    dst_argb[7] = a1;
     src_argb += 8;
     dst_argb += 8;
   }
   if (width & 1) {
     // Luminance in rows, color values in columns.
-    const uint8_t* luma0 =
-        ((src_argb[0] * bc + src_argb[1] * gc + src_argb[2] * rc) & 0x7F00u) +
-        luma;
-    dst_argb[0] = luma0[src_argb[0]];
-    dst_argb[1] = luma0[src_argb[1]];
-    dst_argb[2] = luma0[src_argb[2]];
-    dst_argb[3] = src_argb[3];
+    uint32_t b0 = src_argb[0];
+    uint32_t g0 = src_argb[1];
+    uint32_t r0 = src_argb[2];
+    uint8_t a0 = src_argb[3];
+    const uint8_t* luma0 = ((b0 * bc + g0 * gc + r0 * rc) & 0x7F00u) + luma;
+    uint8_t out0 = luma0[b0];
+    uint8_t out1 = luma0[g0];
+    uint8_t out2 = luma0[r0];
+    dst_argb[0] = out0;
+    dst_argb[1] = out1;
+    dst_argb[2] = out2;
+    dst_argb[3] = a0;
   }
 }
 
