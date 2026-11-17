@@ -16,6 +16,23 @@
       "message": "Context on this CL \u0026 the automated code review knowledge base project:\n\n- **What this is:** These Markdown rules are distilled from historical code review comments in this repository to help Google\u0027s automated Gerrit code review agent surface repo-specific invariants, API conventions, and common pitfalls during review.\n- **Opt-in only (no immediate behavior change):** Landing files under `knowledge_base/` does not turn on automated review comments by itself. Rules only take effect for directories whose `DIR_METADATA` opts in via `agentic_review` / `mixins` (and can be scoped by `path_expression` / `content_patterns` or suppressed per directory via `exclude_rules: \"\u003crepo-relative-path\u003e\"`).\n- **Rule format \u0026 frontmatter:** Each rule uses YAML frontmatter (`name`, 1-line `description`, plus informational `rubric` and `severity` tags from extraction) followed by `**Rule.**`, `**Why.**`, and `## Examples`. The review agent uses the 1-line `description` to selectively load only relevant rules into context.\n- **Ownership \u0026 sizing:** These Tier-1 starter rules come from \u003e\u003d2 historical CLs as an initial seed for owners to trim, edit, relocate, or drop as you see fit.\n\n**References:**\n- User guide (Googler-only): http://go/chai-codereview\n- Submitted Chromium base rules: https://chromium.googlesource.com/chromium/src/+/main/agents/knowledge_base/rules/\n- Example team opt-ins / rules: https://crrev.com/c/8691451 (Autofill `DIR_METADATA` mixin), https://crrev.com/c/8641149 (`components/sync`), https://crrev.com/c/8618672 (DevTools `.agents/rules`)",
       "revId": "ee0a009bc650fbb2595333512671f8663ad12ce7",
       "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "1ce03aae_d4cd33f0",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 4
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1178490
+      },
+      "writtenOn": "2026-11-17T13:26:11Z",
+      "side": 1,
+      "message": "Removing myself since I don\u0027t have time to review all the MD files. But if Frank is OK, this should be enough to land.",
+      "revId": "ee0a009bc650fbb2595333512671f8663ad12ce7",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
     }
   ]
 }
