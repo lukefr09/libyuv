@@ -1,0 +1,50 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5b498050_29e1830b",
+        "filename": "include/libyuv/row_sve.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 4850,
+      "author": {
+        "id": 1571352
+      },
+      "writtenOn": "2026-11-18T20:50:56Z",
+      "side": 1,
+      "message": "little cores would probably prefer this `sub` to be further away from the loads? can you rotate it into the previous iteration and put it after the loads by starting with `src +\u003d width - 2 * vl` instead?",
+      "range": {
+        "startLine": 4850,
+        "startChar": 0,
+        "endLine": 4850,
+        "endChar": 59
+      },
+      "revId": "8e868ad29fe25e0dfe98db51bb31b2543d91df0d",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d2343a04_9d6c9291",
+        "filename": "include/libyuv/row_sve.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 4989,
+      "author": {
+        "id": 1571352
+      },
+      "writtenOn": "2026-11-18T20:50:56Z",
+      "side": 1,
+      "message": "cool approach",
+      "range": {
+        "startLine": 4989,
+        "startChar": 0,
+        "endLine": 4989,
+        "endChar": 59
+      },
+      "revId": "8e868ad29fe25e0dfe98db51bb31b2543d91df0d",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
