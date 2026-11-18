@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2778b28f_ea94ddd7",
+        "filename": "include/libyuv/row_sve.h",
+        "patchSetId": 4
+      },
+      "lineNbr": 4798,
+      "author": {
+        "id": 1571352
+      },
+      "writtenOn": "2026-11-18T07:38:15Z",
+      "side": 1,
+      "message": "maintain an offset scalar reg to reduce scalar updates in the loop?\n\n```\n      \"mov     %[offset], #0                            \\n\"\n      \"1:                                               \\n\"\n      \"ld1h    {z0.h}, p0/z, [%[src_b], %[offset], lsl #1]  \\n\"\n      \"ld1h    {z1.h}, p0/z, [%[src_g], %[offset], lsl #1]  \\n\"\n      \"ld1h    {z2.h}, p0/z, [%[src_r], %[offset], lsl #1]  \\n\"\n      \"ld1h    {z3.h}, p0/z, [%[src_a], %[offset], lsl #1]  \\n\"\n      \"inch    %[offset]                                \\n\"\n```",
+      "range": {
+        "startLine": 4790,
+        "startChar": 2,
+        "endLine": 4798,
+        "endChar": 35
+      },
+      "revId": "88e2e1708a0ef8938a8b08afd1e2a610fd9d3fe5",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
