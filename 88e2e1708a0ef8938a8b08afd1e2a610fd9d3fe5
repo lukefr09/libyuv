@@ -22,6 +22,30 @@
       },
       "revId": "88e2e1708a0ef8938a8b08afd1e2a610fd9d3fe5",
       "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a23ec7d3_1554f64f",
+        "filename": "include/libyuv/row_sve.h",
+        "patchSetId": 4
+      },
+      "lineNbr": 4798,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-11-18T08:57:01Z",
+      "side": 1,
+      "message": "Benchmark results for the offset register in MergeARGB16To8Row_SVE2.\n\nbase is patch set 4 (4 pointers, 4 incb). index is your suggestion\n(fixed pointers, [src, offset, lsl #1], one inch). diff increments only\nsrc_b and loads the others with [src_b, src_x - src_b, lsl #1].\n\nMergeARGB16To8Plane_10_Opt, ms, big core, min of 5 interleaved runs.\n1280x720 is 1000 iterations and 640x360 is 4000 iterations.\n\n```\n                  1280x720           640x360\n  Core           base index diff    base index diff\n  Cortex-X3       255   256  252     197   197  197\n  Cortex-X4       215   217  215     166   155  168\n  Cortex-X4 (2)   239   241  241     187   183  182\n  Cortex-X925     157   155  156     130   120  127\n  C1-Ultra        118   117  117      85    80   79\n  Newer core A    131   129  129      94    89   89\n  Newer core B    112   112  114      92    88   85\n```\n\nAt 1280x720 all 3 are within noise (about 2 percent run to run). At\n640x360 index is 0 to 8 percent faster than base and diff is about\nthe same as index. Depth 12\nand 16 show the same pattern. Both pass the Merge tests at widths 1,\n33, 127 and 1280 on all 7 phones.\n\nI prefer index. It is as fast as diff, and diff needs src_x - src_b to\nbe a whole number of elements because the register offset is scaled by\n2, which unaligned uint16_t pointers would break.\n\nThis CL is in the commit queue, so I have the index version as a small\nchange on top of it rather than a new patch set here.",
+      "parentUuid": "2778b28f_ea94ddd7",
+      "range": {
+        "startLine": 4790,
+        "startChar": 2,
+        "endLine": 4798,
+        "endChar": 35
+      },
+      "revId": "88e2e1708a0ef8938a8b08afd1e2a610fd9d3fe5",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
     }
   ]
 }
