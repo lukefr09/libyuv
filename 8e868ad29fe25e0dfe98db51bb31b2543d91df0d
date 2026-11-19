@@ -26,6 +26,30 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "66633bc6_0a60dc5d",
+        "filename": "include/libyuv/row_sve.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 4850,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-11-19T01:58:49Z",
+      "side": 1,
+      "message": "agreed.  i probably ask ai (carbon/opus) to tune for a520 in the future, which will generally stear it in the right direction.  I\u0027ve specifically asked for this function to move the sub out of loop and just after last use... basically bottom of loop.\n\nbtw ai says xnnpack chooses code based on the big core, but would actually do better to choose based on the medium core.  they make more difference to overall speed.  typical machines, including x86, have medium and small cores with 2 vector units, while the prime core is 4 or more, and affects how much you unroll and schedule for co-issuing instructions.  libyuv doesnt detect core type, but i tune for little core, which almost always helps.\nIf I did I would have 2 changes\n1. avoid instructions that are microcoded on a510.\n2. choose sve or ssve based on cpu.\nfor sve there is some hope that it would be faster on cpus with vl \u003e\u003d 256\nfor ssve there is promise on cpus like apple m5 ultra that has 6 sme units.\n\nMy search for c1-nano or c2-nano eludes me.\nI this PR I add it blindly https://github.com/pytorch/cpuinfo/pull/463",
+      "parentUuid": "5b498050_29e1830b",
+      "range": {
+        "startLine": 4850,
+        "startChar": 0,
+        "endLine": 4850,
+        "endChar": 59
+      },
+      "revId": "8e868ad29fe25e0dfe98db51bb31b2543d91df0d",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "d2343a04_9d6c9291",
         "filename": "include/libyuv/row_sve.h",
         "patchSetId": 1
@@ -37,6 +61,30 @@
       "writtenOn": "2026-11-18T20:50:56Z",
       "side": 1,
       "message": "cool approach",
+      "range": {
+        "startLine": 4989,
+        "startChar": 0,
+        "endLine": 4989,
+        "endChar": 59
+      },
+      "revId": "8e868ad29fe25e0dfe98db51bb31b2543d91df0d",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "f4072592_357adc2f",
+        "filename": "include/libyuv/row_sve.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 4989,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-11-19T01:58:49Z",
+      "side": 1,
+      "message": "it wasnt specifically for arm... it was mainly for sifive x280, where you can see the benchmarks are horrible.  the vlseg is microcoded, and much like ld3 super handy and fine on most cpus.  but if you have to figure out how to do shuffles on x86, the same approach works pretty well on arm and riscv, at least if thats the only think you need to do.  mirror is just a lot of shuffles.\n\ni\u0027m also moving toward making 24 bit rgb a first class datatype, since it is the dominent rgb format for AI.  (and nv12 for yuv).\n\nmirror is mainly used for rotate by 180.  i\u0027ll try to figure out transpose for rgb.\nand then scaling directly on rgb.",
+      "parentUuid": "d2343a04_9d6c9291",
       "range": {
         "startLine": 4989,
         "startChar": 0,
