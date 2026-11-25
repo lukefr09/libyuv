@@ -192,6 +192,47 @@ TANY16(TransposeWx8_16_Any_WASMSIMD, TransposeWx8_16_WASMSIMD, 7, 8)
 #endif
 #undef TANY16
 
+#define TANYRGB(NAMEANY, TPOS_SIMD, MASK, HEIGHT)                        \
+  void NAMEANY(const uint8_t* src, int src_stride, uint8_t* dst,         \
+               int dst_stride, int width) {                              \
+    int r = width & MASK;                                                \
+    int n = width - r;                                                   \
+    if (n > 0) {                                                         \
+      TPOS_SIMD(src, src_stride, dst, dst_stride, n);                    \
+    }                                                                    \
+    if (r > 0) {                                                         \
+      ptrdiff_t np = n;                                                  \
+      TransposeRGBWxH_C(src + np * 3, src_stride, dst + np * dst_stride, \
+                        dst_stride, r, HEIGHT);                          \
+    }                                                                    \
+  }
+
+#ifdef HAS_TRANSPOSERGBWX4_AVX2
+TANYRGB(TransposeRGBWx4_Any_AVX2, TransposeRGBWx4_AVX2, 3, 4)
+#endif
+#ifdef HAS_TRANSPOSERGBWX8_AVX2
+TANYRGB(TransposeRGBWx8_Any_AVX2, TransposeRGBWx8_AVX2, 3, 8)
+#endif
+#ifdef HAS_TRANSPOSERGBWX4_NEON
+TANYRGB(TransposeRGBWx4_Any_NEON, TransposeRGBWx4_NEON, 3, 4)
+#endif
+#ifdef HAS_TRANSPOSERGBWX8_NEON
+TANYRGB(TransposeRGBWx8_Any_NEON, TransposeRGBWx8_NEON, 3, 8)
+#endif
+#ifdef HAS_TRANSPOSERGBWX16_NEON
+TANYRGB(TransposeRGBWx16_Any_NEON, TransposeRGBWx16_NEON, 3, 16)
+#endif
+#ifdef HAS_TRANSPOSERGBWX8_LASX
+TANYRGB(TransposeRGBWx8_Any_LASX, TransposeRGBWx8_LASX, 3, 8)
+#endif
+#ifdef HAS_TRANSPOSERGBWX4_WASMSIMD
+TANYRGB(TransposeRGBWx4_Any_WASMSIMD, TransposeRGBWx4_WASMSIMD, 3, 4)
+#endif
+#ifdef HAS_TRANSPOSERGBWX8_WASMSIMD
+TANYRGB(TransposeRGBWx8_Any_WASMSIMD, TransposeRGBWx8_WASMSIMD, 3, 8)
+#endif
+#undef TANYRGB
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv
