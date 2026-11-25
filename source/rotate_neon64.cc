@@ -636,6 +636,549 @@ void TransposeWx8_16_NEON(const uint16_t* src,
         "v17", "v18", "v19", "v20", "v21", "v22", "v23");
 }
 
+#if defined(HAS_TRANSPOSERGBWX4_NEON) || defined(HAS_TRANSPOSERGBWX8_NEON) || \
+    defined(HAS_TRANSPOSERGBWX16_NEON)
+// Expand 4 packed RGB24 pixels (12 B) to 4 RGBX lanes (16 B, byte 3 zeroed).
+static const uint8_t kTblRGBExpand4[16] = {
+    0, 1, 2, 255, 3, 4, 5, 255, 6, 7, 8, 255, 9, 10, 11, 255,
+};
+#endif
+
+#if defined(HAS_TRANSPOSERGBWX4_NEON)
+static const uint8_t kTblRGBPack4[16] = {
+    0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 255, 255, 255, 255,
+};
+
+// Transpose 4 rows of 24-bit RGB across width (multiple of 4) without ld3/st3.
+// Interior columns read 16 B (safe since width >= 6); final 4 pixels read 8+4.
+void TransposeRGBWx4_NEON(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const uint8_t* temp;
+  uint32_t tail_word;
+  uint8_t* dp;
+  asm volatile(
+      "ld1         {v28.16b}, [%[exp]]               \n"
+      "ld1         {v29.16b}, [%[pack]]              \n"
+      "subs        %w[w], %w[w], #8                  \n"
+      "b.lt        2f                                \n"
+
+      "1:                                            \n"
+      "mov         %[temp], %[src]                   \n"
+      "ld1         {v0.16b}, [%[temp]], %[s]         \n"
+      "ld1         {v1.16b}, [%[temp]], %[s]         \n"
+      "ld1         {v2.16b}, [%[temp]], %[s]         \n"
+      "ld1         {v3.16b}, [%[temp]]               \n"
+      "add         %[src], %[src], #12               \n"
+
+      "tbl         v0.16b, {v0.16b}, v28.16b         \n"
+      "tbl         v1.16b, {v1.16b}, v28.16b         \n"
+      "tbl         v2.16b, {v2.16b}, v28.16b         \n"
+      "tbl         v3.16b, {v3.16b}, v28.16b         \n"
+
+      "trn1        v4.4s, v0.4s, v1.4s               \n"
+      "trn2        v5.4s, v0.4s, v1.4s               \n"
+      "trn1        v6.4s, v2.4s, v3.4s               \n"
+      "trn2        v7.4s, v2.4s, v3.4s               \n"
+
+      "trn1        v0.2d, v4.2d, v6.2d               \n"
+      "trn1        v1.2d, v5.2d, v7.2d               \n"
+      "trn2        v2.2d, v4.2d, v6.2d               \n"
+      "trn2        v3.2d, v5.2d, v7.2d               \n"
+
+      "tbl         v0.16b, {v0.16b}, v29.16b         \n"
+      "tbl         v1.16b, {v1.16b}, v29.16b         \n"
+      "tbl         v2.16b, {v2.16b}, v29.16b         \n"
+      "tbl         v3.16b, {v3.16b}, v29.16b         \n"
+
+      "str         d0, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v0.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "str         d1, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v1.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "str         d2, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v2.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "str         d3, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v3.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "subs        %w[w], %w[w], #4                  \n"
+      "b.ge        1b                                \n"
+
+      "2:                                            \n"
+      "adds        %w[w], %w[w], #4                  \n"
+      "b.lt        3f                                \n"
+
+      // Final 4-pixel column group: exact 8 + 4 byte loads (zero overread).
+      "mov         %[temp], %[src]                   \n"
+      "ldr         d0, [%[temp]]                     \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v0.s[2], %w[tw]                   \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d1, [%[temp]]                     \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v1.s[2], %w[tw]                   \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d2, [%[temp]]                     \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v2.s[2], %w[tw]                   \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d3, [%[temp]]                     \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v3.s[2], %w[tw]                   \n"
+
+      "tbl         v0.16b, {v0.16b}, v28.16b         \n"
+      "tbl         v1.16b, {v1.16b}, v28.16b         \n"
+      "tbl         v2.16b, {v2.16b}, v28.16b         \n"
+      "tbl         v3.16b, {v3.16b}, v28.16b         \n"
+
+      "trn1        v4.4s, v0.4s, v1.4s               \n"
+      "trn2        v5.4s, v0.4s, v1.4s               \n"
+      "trn1        v6.4s, v2.4s, v3.4s               \n"
+      "trn2        v7.4s, v2.4s, v3.4s               \n"
+
+      "trn1        v0.2d, v4.2d, v6.2d               \n"
+      "trn1        v1.2d, v5.2d, v7.2d               \n"
+      "trn2        v2.2d, v4.2d, v6.2d               \n"
+      "trn2        v3.2d, v5.2d, v7.2d               \n"
+
+      "tbl         v0.16b, {v0.16b}, v29.16b         \n"
+      "tbl         v1.16b, {v1.16b}, v29.16b         \n"
+      "tbl         v2.16b, {v2.16b}, v29.16b         \n"
+      "tbl         v3.16b, {v3.16b}, v29.16b         \n"
+
+      "str         d0, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v0.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "str         d1, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v1.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "str         d2, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v2.s}[2], [%[dp]]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "str         d3, [%[dst]]                      \n"
+      "add         %[dp], %[dst], #8                 \n"
+      "st1         {v3.s}[2], [%[dp]]                \n"
+      "3:                                            \n"
+      : [src] "+r"(src),            // %[src]
+        [dst] "+r"(dst),            // %[dst]
+        [w] "+r"(width),            // %[w]
+        [temp] "=&r"(temp),         // %[temp]
+        [dp] "=&r"(dp),             // %[dp]
+        [tw] "=&r"(tail_word)       // %[tw]
+      : [s] "r"(s),                 // %[s]
+        [d] "r"(d),                 // %[d]
+        [exp] "r"(kTblRGBExpand4),  // %[exp]
+        [pack] "r"(kTblRGBPack4)    // %[pack]
+      : "memory", "cc", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v28",
+        "v29");
+}
+#endif  // defined(HAS_TRANSPOSERGBWX4_NEON)
+
+#if defined(HAS_TRANSPOSERGBWX8_NEON) || defined(HAS_TRANSPOSERGBWX16_NEON)
+// Pack bytes [0..15] from {vA, vB} (8 padded RGBX pixels -> 16 bytes RGB24).
+static const uint8_t kTblRGBPack16_0[16] = {
+    0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20,
+};
+#endif
+
+#if defined(HAS_TRANSPOSERGBWX8_NEON)
+// Pack high 8 bytes of an 8-pixel RGB24 row from single vector vB.
+static const uint8_t kTblRGBPack8Hi[16] = {
+    5, 6, 8, 9, 10, 12, 13, 14, 255, 255, 255, 255, 255, 255, 255, 255,
+};
+
+// Transpose 8 rows of 24-bit RGB across width (multiple of 4) without ld3/st3.
+// Stores exact 24 bytes (16 + 8) per output row using 2-reg/1-reg tbl.
+void TransposeRGBWx8_NEON(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const uint8_t* temp;
+  uint32_t tw;
+  asm volatile(
+      "ld1         {v28.16b}, [%[exp]]               \n"
+      "ld1         {v29.16b}, [%[p0]]                \n"
+      "ld1         {v30.16b}, [%[p1]]                \n"
+      "subs        %w[w], %w[w], #8                  \n"
+      "b.lt        2f                                \n"
+
+      "1:                                            \n"
+      "mov         %[temp], %[src]                   \n"
+      // Rows 0..3 -> columns stored in even regs v0, v2, v4, v6.
+      "ld1         {v16.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v17.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v18.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v19.16b}, [%[temp]], %[s]        \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v0.2d, v20.2d, v22.2d             \n"
+      "trn1        v2.2d, v21.2d, v23.2d             \n"
+      "trn2        v4.2d, v20.2d, v22.2d             \n"
+      "trn2        v6.2d, v21.2d, v23.2d             \n"
+
+      // Rows 4..7 -> columns stored in odd regs v1, v3, v5, v7.
+      "ld1         {v16.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v17.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v18.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v19.16b}, [%[temp]]              \n"
+      "add         %[src], %[src], #12               \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v1.2d, v20.2d, v22.2d             \n"
+      "trn1        v3.2d, v21.2d, v23.2d             \n"
+      "trn2        v5.2d, v20.2d, v22.2d             \n"
+      "trn2        v7.2d, v21.2d, v23.2d             \n"
+
+      // Pack & store 4 rows x 24 bytes (16 + 8 exact).
+      "tbl         v16.16b, {v0.16b, v1.16b}, v29.16b\n"
+      "tbl         v17.16b, {v1.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "tbl         v16.16b, {v2.16b, v3.16b}, v29.16b\n"
+      "tbl         v17.16b, {v3.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "tbl         v16.16b, {v4.16b, v5.16b}, v29.16b\n"
+      "tbl         v17.16b, {v5.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "tbl         v16.16b, {v6.16b, v7.16b}, v29.16b\n"
+      "tbl         v17.16b, {v7.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "subs        %w[w], %w[w], #4                  \n"
+      "b.ge        1b                                \n"
+
+      "2:                                            \n"
+      "adds        %w[w], %w[w], #4                  \n"
+      "b.lt        3f                                \n"
+
+      // Final 4-pixel column group: exact 8 + 4 byte loads.
+      "mov         %[temp], %[src]                   \n"
+      "ldr         d16, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v16.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d17, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v17.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d18, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v18.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d19, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v19.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v0.2d, v20.2d, v22.2d             \n"
+      "trn1        v2.2d, v21.2d, v23.2d             \n"
+      "trn2        v4.2d, v20.2d, v22.2d             \n"
+      "trn2        v6.2d, v21.2d, v23.2d             \n"
+
+      "ldr         d16, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v16.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d17, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v17.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d18, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v18.s[2], %w[tw]                  \n"
+      "add         %[temp], %[temp], %[s]            \n"
+      "ldr         d19, [%[temp]]                    \n"
+      "ldr         %w[tw], [%[temp], #8]             \n"
+      "ins         v19.s[2], %w[tw]                  \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v1.2d, v20.2d, v22.2d             \n"
+      "trn1        v3.2d, v21.2d, v23.2d             \n"
+      "trn2        v5.2d, v20.2d, v22.2d             \n"
+      "trn2        v7.2d, v21.2d, v23.2d             \n"
+
+      "tbl         v16.16b, {v0.16b, v1.16b}, v29.16b\n"
+      "tbl         v17.16b, {v1.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "tbl         v16.16b, {v2.16b, v3.16b}, v29.16b\n"
+      "tbl         v17.16b, {v3.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "tbl         v16.16b, {v4.16b, v5.16b}, v29.16b\n"
+      "tbl         v17.16b, {v5.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "add         %[dst], %[dst], %[d]              \n"
+      "tbl         v16.16b, {v6.16b, v7.16b}, v29.16b\n"
+      "tbl         v17.16b, {v7.16b}, v30.16b        \n"
+      "str         q16, [%[dst]]                     \n"
+      "str         d17, [%[dst], #16]                \n"
+      "3:                                            \n"
+      : [src] "+r"(src),            // %[src]
+        [dst] "+r"(dst),            // %[dst]
+        [w] "+r"(width),            // %[w]
+        [temp] "=&r"(temp),         // %[temp]
+        [tw] "=&r"(tw)              // %[tw]
+      : [s] "r"(s),                 // %[s]
+        [d] "r"(d),                 // %[d]
+        [exp] "r"(kTblRGBExpand4),  // %[exp]
+        [p0] "r"(kTblRGBPack16_0),  // %[p0]
+        [p1] "r"(kTblRGBPack8Hi)    // %[p1]
+      : "memory", "cc", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16",
+        "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v28", "v29", "v30");
+}
+#endif  // defined(HAS_TRANSPOSERGBWX8_NEON)
+
+#if defined(HAS_TRANSPOSERGBWX16_NEON)
+// Pack middle and high 16-byte chunks of a 16-pixel (48 B) RGB24 output row.
+static const uint8_t kTblRGBPack16_1[16] = {
+    5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25,
+};
+static const uint8_t kTblRGBPack16_2[16] = {
+    10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29, 30,
+};
+
+// Transpose 16 rows of 24-bit RGB across width (multiple of 4) without ld3/st3.
+// Stores exact 48 bytes (3 x 16 B contiguous st1) per destination row.
+void TransposeRGBWx16_NEON(const uint8_t* src,
+                           int src_stride,
+                           uint8_t* dst,
+                           int dst_stride,
+                           int width) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const uint8_t* temp;
+  uint32_t tw;
+  asm volatile(
+      "ld1         {v28.16b}, [%[exp]]               \n"
+      "ld1         {v29.16b}, [%[p0]]                \n"
+      "ld1         {v30.16b}, [%[p1]]                \n"
+      "ld1         {v31.16b}, [%[p2]]                \n"
+      "subs        %w[w], %w[w], #8                  \n"
+      "b.lt        2f                                \n"
+
+      "1:                                            \n"
+      "mov         %[temp], %[src]                   \n"
+      // Group 0: rows 0..3 -> v0, v4, v8, v12.
+      "ld1         {v16.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v17.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v18.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v19.16b}, [%[temp]], %[s]        \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v0.2d, v20.2d, v22.2d             \n"
+      "trn1        v4.2d, v21.2d, v23.2d             \n"
+      "trn2        v8.2d, v20.2d, v22.2d             \n"
+      "trn2        v12.2d, v21.2d, v23.2d            \n"
+
+      // Group 1: rows 4..7 -> v1, v5, v9, v13.
+      "ld1         {v16.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v17.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v18.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v19.16b}, [%[temp]], %[s]        \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v1.2d, v20.2d, v22.2d             \n"
+      "trn1        v5.2d, v21.2d, v23.2d             \n"
+      "trn2        v9.2d, v20.2d, v22.2d             \n"
+      "trn2        v13.2d, v21.2d, v23.2d            \n"
+
+      // Group 2: rows 8..11 -> v2, v6, v10, v14.
+      "ld1         {v16.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v17.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v18.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v19.16b}, [%[temp]], %[s]        \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v2.2d, v20.2d, v22.2d             \n"
+      "trn1        v6.2d, v21.2d, v23.2d             \n"
+      "trn2        v10.2d, v20.2d, v22.2d            \n"
+      "trn2        v14.2d, v21.2d, v23.2d            \n"
+
+      // Group 3: rows 12..15 -> v3, v7, v11, v15.
+      "ld1         {v16.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v17.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v18.16b}, [%[temp]], %[s]        \n"
+      "ld1         {v19.16b}, [%[temp]]              \n"
+      "add         %[src], %[src], #12               \n"
+      "tbl         v16.16b, {v16.16b}, v28.16b       \n"
+      "tbl         v17.16b, {v17.16b}, v28.16b       \n"
+      "tbl         v18.16b, {v18.16b}, v28.16b       \n"
+      "tbl         v19.16b, {v19.16b}, v28.16b       \n"
+      "trn1        v20.4s, v16.4s, v17.4s            \n"
+      "trn2        v21.4s, v16.4s, v17.4s            \n"
+      "trn1        v22.4s, v18.4s, v19.4s            \n"
+      "trn2        v23.4s, v18.4s, v19.4s            \n"
+      "trn1        v3.2d, v20.2d, v22.2d             \n"
+      "trn1        v7.2d, v21.2d, v23.2d             \n"
+      "trn2        v11.2d, v20.2d, v22.2d            \n"
+      "trn2        v15.2d, v21.2d, v23.2d            \n"
+
+      // Pack and store 4 columns x 48 contiguous bytes via st1.
+      "tbl         v16.16b, {v0.16b, v1.16b}, v29.16b  \n"
+      "tbl         v17.16b, {v1.16b, v2.16b}, v30.16b  \n"
+      "tbl         v18.16b, {v2.16b, v3.16b}, v31.16b  \n"
+      "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+      "tbl         v16.16b, {v4.16b, v5.16b}, v29.16b  \n"
+      "tbl         v17.16b, {v5.16b, v6.16b}, v30.16b  \n"
+      "tbl         v18.16b, {v6.16b, v7.16b}, v31.16b  \n"
+      "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+      "tbl         v16.16b, {v8.16b, v9.16b}, v29.16b  \n"
+      "tbl         v17.16b, {v9.16b, v10.16b}, v30.16b \n"
+      "tbl         v18.16b, {v10.16b, v11.16b}, v31.16b\n"
+      "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+      "tbl         v16.16b, {v12.16b, v13.16b}, v29.16b\n"
+      "tbl         v17.16b, {v13.16b, v14.16b}, v30.16b\n"
+      "tbl         v18.16b, {v14.16b, v15.16b}, v31.16b\n"
+      "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+      "subs        %w[w], %w[w], #4                  \n"
+      "b.ge        1b                                \n"
+
+      "2:                                            \n"
+      "adds        %w[w], %w[w], #4                  \n"
+      "b.lt        3f                                \n"
+
+      // Final 4-pixel column group: exact 8 + 4 byte loads (zero overread).
+      "mov         %[temp], %[src]                   \n"
+#define LOAD4_EXACT_12B(R0, R1, R2, R3)            \
+  "ldr         d16, [%[temp]]                  \n" \
+  "ldr         %w[tw], [%[temp], #8]           \n" \
+  "ins         v16.s[2], %w[tw]                \n" \
+  "add         %[temp], %[temp], %[s]          \n" \
+  "ldr         d17, [%[temp]]                  \n" \
+  "ldr         %w[tw], [%[temp], #8]           \n" \
+  "ins         v17.s[2], %w[tw]                \n" \
+  "add         %[temp], %[temp], %[s]          \n" \
+  "ldr         d18, [%[temp]]                  \n" \
+  "ldr         %w[tw], [%[temp], #8]           \n" \
+  "ins         v18.s[2], %w[tw]                \n" \
+  "add         %[temp], %[temp], %[s]          \n" \
+  "ldr         d19, [%[temp]]                  \n" \
+  "ldr         %w[tw], [%[temp], #8]           \n" \
+  "ins         v19.s[2], %w[tw]                \n" \
+  "add         %[temp], %[temp], %[s]          \n" \
+  "tbl         v16.16b, {v16.16b}, v28.16b     \n" \
+  "tbl         v17.16b, {v17.16b}, v28.16b     \n" \
+  "tbl         v18.16b, {v18.16b}, v28.16b     \n" \
+  "tbl         v19.16b, {v19.16b}, v28.16b     \n" \
+  "trn1        v20.4s, v16.4s, v17.4s          \n" \
+  "trn2        v21.4s, v16.4s, v17.4s          \n" \
+  "trn1        v22.4s, v18.4s, v19.4s          \n" \
+  "trn2        v23.4s, v18.4s, v19.4s          \n" \
+  "trn1        " R0                                \
+  ".2d, v20.2d, v22.2d       \n"                   \
+  "trn1        " R1                                \
+  ".2d, v21.2d, v23.2d       \n"                   \
+  "trn2        " R2                                \
+  ".2d, v20.2d, v22.2d       \n"                   \
+  "trn2        " R3 ".2d, v21.2d, v23.2d       \n"
+      LOAD4_EXACT_12B("v0", "v4", "v8", "v12") LOAD4_EXACT_12B(
+          "v1", "v5", "v9", "v13") LOAD4_EXACT_12B("v2", "v6", "v10", "v14")
+          LOAD4_EXACT_12B("v3", "v7", "v11", "v15")
+#undef LOAD4_EXACT_12B
+
+              "tbl         v16.16b, {v0.16b, v1.16b}, v29.16b  \n"
+              "tbl         v17.16b, {v1.16b, v2.16b}, v30.16b  \n"
+              "tbl         v18.16b, {v2.16b, v3.16b}, v31.16b  \n"
+              "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+              "tbl         v16.16b, {v4.16b, v5.16b}, v29.16b  \n"
+              "tbl         v17.16b, {v5.16b, v6.16b}, v30.16b  \n"
+              "tbl         v18.16b, {v6.16b, v7.16b}, v31.16b  \n"
+              "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+              "tbl         v16.16b, {v8.16b, v9.16b}, v29.16b  \n"
+              "tbl         v17.16b, {v9.16b, v10.16b}, v30.16b \n"
+              "tbl         v18.16b, {v10.16b, v11.16b}, v31.16b\n"
+              "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]], %[d] \n"
+              "tbl         v16.16b, {v12.16b, v13.16b}, v29.16b\n"
+              "tbl         v17.16b, {v13.16b, v14.16b}, v30.16b\n"
+              "tbl         v18.16b, {v14.16b, v15.16b}, v31.16b\n"
+              "st1         {v16.16b, v17.16b, v18.16b}, [%[dst]] \n"
+              "3:                                            \n"
+      : [src] "+r"(src),            // %[src]
+        [dst] "+r"(dst),            // %[dst]
+        [w] "+r"(width),            // %[w]
+        [temp] "=&r"(temp),         // %[temp]
+        [tw] "=&r"(tw)              // %[tw]
+      : [s] "r"(s),                 // %[s]
+        [d] "r"(d),                 // %[d]
+        [exp] "r"(kTblRGBExpand4),  // %[exp]
+        [p0] "r"(kTblRGBPack16_0),  // %[p0]
+        [p1] "r"(kTblRGBPack16_1),  // %[p1]
+        [p2] "r"(kTblRGBPack16_2)   // %[p2]
+      : "memory", "cc", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8",
+        "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18",
+        "v19", "v20", "v21", "v22", "v23", "v28", "v29", "v30", "v31");
+}
+#endif  // defined(HAS_TRANSPOSERGBWX16_NEON)
+
 #endif  // !defined(LIBYUV_DISABLE_NEON) && defined(__aarch64__)
 
 #ifdef __cplusplus
