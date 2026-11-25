@@ -1301,6 +1301,116 @@ void TransposeWx16_16_LASX(const uint16_t* src,
 }
 #endif  // HAS_TRANSPOSEWX16_16_LASX
 
+#if defined(HAS_TRANSPOSERGBWX8_LASX)
+static const uint8_t kLaShufRGBExp4[32] __attribute__((aligned(32))) = {
+    0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0,
+    0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0,
+};
+static const uint8_t kLaShufRGB8Lo[16] __attribute__((aligned(16))) = {
+    0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20,
+};
+static const uint8_t kLaShufRGB8Hi[16] __attribute__((aligned(16))) = {
+    5, 6, 8, 9, 10, 12, 13, 14, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+
+// Transpose 8 rows of 24-bit RGB across width (multiple of 4, with >= 4 bytes
+// readable past width * 3; enforced by TransposeRGBWxH_Any_LASX).
+// Stores exact 24 bytes (16 + 8) per output row via vshuf.b packing.
+void TransposeRGBWx8_LASX(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t s2 = s * 2;
+  const ptrdiff_t s3 = s + s2;
+  const ptrdiff_t s4 = s * 4;
+  const ptrdiff_t d = dst_stride;
+  const uint8_t* src4;
+  asm volatile(
+      "xvld             $xr8, %[exp], 0                \n"
+      "vld              $vr9, %[plo], 0                \n"
+      "vld              $vr10, %[phi], 0               \n"
+
+      "1:                                              \n"
+      "vld              $vr0, %[src], 0                \n"
+      "vldx             $vr1, %[src], %[s]             \n"
+      "vldx             $vr2, %[src], %[s2]            \n"
+      "vldx             $vr3, %[src], %[s3]            \n"
+      "add.d            %[src4], %[src], %[s4]         \n"
+      "vld              $vr4, %[src4], 0               \n"
+      "vldx             $vr5, %[src4], %[s]            \n"
+      "vldx             $vr6, %[src4], %[s2]           \n"
+      "vldx             $vr7, %[src4], %[s3]           \n"
+      "addi.d           %[src], %[src], 12             \n"
+
+      "xvpermi.q        $xr0, $xr4, 0x02               \n"
+      "xvpermi.q        $xr1, $xr5, 0x02               \n"
+      "xvpermi.q        $xr2, $xr6, 0x02               \n"
+      "xvpermi.q        $xr3, $xr7, 0x02               \n"
+
+      "xvshuf.b         $xr0, $xr0, $xr0, $xr8         \n"
+      "xvshuf.b         $xr1, $xr1, $xr1, $xr8         \n"
+      "xvshuf.b         $xr2, $xr2, $xr2, $xr8         \n"
+      "xvshuf.b         $xr3, $xr3, $xr3, $xr8         \n"
+
+      "xvilvl.w         $xr4, $xr1, $xr0               \n"
+      "xvilvh.w         $xr5, $xr1, $xr0               \n"
+      "xvilvl.w         $xr6, $xr3, $xr2               \n"
+      "xvilvh.w         $xr7, $xr3, $xr2               \n"
+
+      "xvilvl.d         $xr0, $xr6, $xr4               \n"
+      "xvilvh.d         $xr1, $xr6, $xr4               \n"
+      "xvilvl.d         $xr2, $xr7, $xr5               \n"
+      "xvilvh.d         $xr3, $xr7, $xr5               \n"
+
+      // Extract high 128-bit lane per column and stitch 24 B exact (16 + 8).
+      "xvpermi.q        $xr4, $xr0, 0x01               \n"
+      "vshuf.b          $vr5, $vr4, $vr0, $vr9         \n"
+      "vshuf.b          $vr6, $vr4, $vr4, $vr10        \n"
+      "vst              $vr5, %[dst], 0                \n"
+      "vstelm.d         $vr6, %[dst], 16, 0            \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+
+      "xvpermi.q        $xr4, $xr1, 0x01               \n"
+      "vshuf.b          $vr5, $vr4, $vr1, $vr9         \n"
+      "vshuf.b          $vr6, $vr4, $vr4, $vr10        \n"
+      "vst              $vr5, %[dst], 0                \n"
+      "vstelm.d         $vr6, %[dst], 16, 0            \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+
+      "xvpermi.q        $xr4, $xr2, 0x01               \n"
+      "vshuf.b          $vr5, $vr4, $vr2, $vr9         \n"
+      "vshuf.b          $vr6, $vr4, $vr4, $vr10        \n"
+      "vst              $vr5, %[dst], 0                \n"
+      "vstelm.d         $vr6, %[dst], 16, 0            \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+
+      "xvpermi.q        $xr4, $xr3, 0x01               \n"
+      "vshuf.b          $vr5, $vr4, $vr3, $vr9         \n"
+      "vshuf.b          $vr6, $vr4, $vr4, $vr10        \n"
+      "vst              $vr5, %[dst], 0                \n"
+      "vstelm.d         $vr6, %[dst], 16, 0            \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+      "addi.w           %[w], %[w], -4                 \n"
+      "blt              $zero, %[w], 1b                \n"
+      : [src] "+r"(src),            // %[src]
+        [dst] "+r"(dst),            // %[dst]
+        [w] "+r"(width),            // %[w]
+        [src4] "=&r"(src4)          // %[src4]
+      : [s] "r"(s),                 // %[s]
+        [s2] "r"(s2),               // %[s2]
+        [s3] "r"(s3),               // %[s3]
+        [s4] "r"(s4),               // %[s4]
+        [d] "r"(d),                 // %[d]
+        [exp] "r"(kLaShufRGBExp4),  // %[exp]
+        [plo] "r"(kLaShufRGB8Lo),   // %[plo]
+        [phi] "r"(kLaShufRGB8Hi)    // %[phi]
+      : "memory", "$xr0", "$xr1", "$xr2", "$xr3", "$xr4", "$xr5", "$xr6",
+        "$xr7", "$xr8", "$xr9", "$xr10");
+}
+#endif  // defined(HAS_TRANSPOSERGBWX8_LASX)
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv
