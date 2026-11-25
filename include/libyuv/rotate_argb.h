@@ -31,6 +31,16 @@ int ARGBRotate(const uint8_t* src_argb,
                int src_height,
                enum RotationMode mode);
 
+// Rotate 24 bit RGB frame (RAW, RGB24 or YUV24).
+LIBYUV_API
+int RGBRotate(const uint8_t* src_rgb,
+              int src_stride_rgb,
+              uint8_t* dst_rgb,
+              int dst_stride_rgb,
+              int src_width,
+              int src_height,
+              enum RotationMode mode);
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv
