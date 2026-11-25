@@ -62,6 +62,16 @@ static void TestRotateBpp(int src_width,
       RotatePlane(src_argb, src_stride_argb, dst_argb_opt, dst_stride_argb,
                   src_width, src_height, mode);
     }
+  } else if (kBpp == 3) {
+    MaskCpuFlags(disable_cpu_flags);  // Disable all CPU optimization.
+    RGBRotate(src_argb, src_stride_argb, dst_argb_c, dst_stride_argb, src_width,
+              src_height, mode);
+
+    MaskCpuFlags(benchmark_cpu_info);  // Enable all CPU optimization.
+    for (int i = 0; i < benchmark_iterations; ++i) {
+      RGBRotate(src_argb, src_stride_argb, dst_argb_opt, dst_stride_argb,
+                src_width, src_height, mode);
+    }
   } else if (kBpp == 4) {
     MaskCpuFlags(disable_cpu_flags);  // Disable all CPU optimization.
     ARGBRotate(src_argb, src_stride_argb, dst_argb_c, dst_stride_argb,
@@ -132,6 +142,169 @@ TEST_F(LibYUVRotateTest, ARGBRotate270_Odd) {
                  benchmark_height_ + 1, benchmark_width_ + 1, kRotate270,
                  benchmark_iterations_, disable_cpu_flags_,
                  benchmark_cpu_info_);
+}
+
+static void RGBTestRotate(int src_width,
+                          int src_height,
+                          int dst_width,
+                          int dst_height,
+                          libyuv::RotationMode mode,
+                          int benchmark_iterations,
+                          int disable_cpu_flags,
+                          int benchmark_cpu_info) {
+  TestRotateBpp(src_width, src_height, dst_width, dst_height, mode,
+                benchmark_iterations, disable_cpu_flags, benchmark_cpu_info, 3);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate0_Opt) {
+  RGBTestRotate(benchmark_width_, benchmark_height_, benchmark_width_,
+                benchmark_height_, kRotate0, benchmark_iterations_,
+                disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate90_Opt) {
+  RGBTestRotate(benchmark_width_, benchmark_height_, benchmark_height_,
+                benchmark_width_, kRotate90, benchmark_iterations_,
+                disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate180_Opt) {
+  RGBTestRotate(benchmark_width_, benchmark_height_, benchmark_width_,
+                benchmark_height_, kRotate180, benchmark_iterations_,
+                disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate270_Opt) {
+  RGBTestRotate(benchmark_width_, benchmark_height_, benchmark_height_,
+                benchmark_width_, kRotate270, benchmark_iterations_,
+                disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate0_Odd) {
+  RGBTestRotate(benchmark_width_ + 1, benchmark_height_ + 1,
+                benchmark_width_ + 1, benchmark_height_ + 1, kRotate0,
+                benchmark_iterations_, disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate90_Odd) {
+  RGBTestRotate(benchmark_width_ + 1, benchmark_height_ + 1,
+                benchmark_height_ + 1, benchmark_width_ + 1, kRotate90,
+                benchmark_iterations_, disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate180_Odd) {
+  RGBTestRotate(benchmark_width_ + 1, benchmark_height_ + 1,
+                benchmark_width_ + 1, benchmark_height_ + 1, kRotate180,
+                benchmark_iterations_, disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate270_Odd) {
+  RGBTestRotate(benchmark_width_ + 1, benchmark_height_ + 1,
+                benchmark_height_ + 1, benchmark_width_ + 1, kRotate270,
+                benchmark_iterations_, disable_cpu_flags_, benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate_AnySizes) {
+  static const int kSizes[] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  12, 15, 16,
+                               17, 19, 24, 31, 32, 33, 47, 48, 49, 64, 65};
+  static const libyuv::RotationMode kModes[] = {kRotate0, kRotate90, kRotate180,
+                                                kRotate270};
+  for (size_t wi = 0; wi < sizeof(kSizes) / sizeof(kSizes[0]); ++wi) {
+    const int w = kSizes[wi];
+    for (size_t hi = 0; hi < sizeof(kSizes) / sizeof(kSizes[0]); ++hi) {
+      const int h = kSizes[hi];
+      if ((w > 24 && h > 24) && w != h && w != 33 && h != 31) {
+        continue;
+      }
+      const int src_stride = w * 3 + (wi & 1);
+      const int src_size = src_stride * h;
+      align_buffer_page_end(src, src_size);
+      for (int i = 0; i < src_size; ++i) {
+        src[i] = fastrand() & 0xff;
+      }
+      // RGBRotate 0/90/180/270 with tight/padded byte strides and +/- heights.
+      for (int m = 0; m < 4; ++m) {
+        const libyuv::RotationMode mode = kModes[m];
+        const bool swap_wh = (mode == kRotate90 || mode == kRotate270);
+        const int dw = swap_wh ? h : w;
+        const int dh = swap_wh ? w : h;
+        const int dst_stride = dw * 3 + ((m ^ hi) & 1);
+        const int dst_size = dst_stride * dh;
+        align_buffer_page_end(dst_c, dst_size);
+        align_buffer_page_end(dst_opt, dst_size);
+        for (int sign = 0; sign < 2; ++sign) {
+          const int sh = sign ? -h : h;
+          memset(dst_c, 0xa5, dst_size);
+          memset(dst_opt, 0xa5, dst_size);
+          MaskCpuFlags(disable_cpu_flags_);
+          ASSERT_EQ(0,
+                    RGBRotate(src, src_stride, dst_c, dst_stride, w, sh, mode));
+          MaskCpuFlags(benchmark_cpu_info_);
+          ASSERT_EQ(
+              0, RGBRotate(src, src_stride, dst_opt, dst_stride, w, sh, mode));
+          ASSERT_EQ(0, memcmp(dst_c, dst_opt, dst_size))
+              << "RGBRotate mode=" << mode << " w=" << w << " h=" << sh;
+        }
+        free_aligned_buffer_page_end(dst_c);
+        free_aligned_buffer_page_end(dst_opt);
+      }
+      free_aligned_buffer_page_end(src);
+    }
+  }
+  MaskCpuFlags(benchmark_cpu_info_);
+}
+
+TEST_F(LibYUVRotateTest, RGBRotate_MatchesARGB) {
+  const int w = 37;
+  const int h = 29;
+  const int src_stride = w * 3;
+  align_buffer_page_end(src_rgb, src_stride * h);
+  for (int i = 0; i < src_stride * h; ++i) {
+    src_rgb[i] = fastrand() & 0xff;
+  }
+  static const libyuv::RotationMode kModes[] = {kRotate0, kRotate90, kRotate180,
+                                                kRotate270};
+  for (int m = 0; m < 4; ++m) {
+    const libyuv::RotationMode mode = kModes[m];
+    const bool swap_wh = (mode == kRotate90 || mode == kRotate270);
+    const int dw = swap_wh ? h : w;
+    const int dh = swap_wh ? w : h;
+    align_buffer_page_end(dst_rgb, dw * 3 * dh);
+    align_buffer_page_end(ref_rgb, dw * 3 * dh);
+    memset(dst_rgb, 0x33, dw * 3 * dh);
+    memset(ref_rgb, 0x44, dw * 3 * dh);
+    MaskCpuFlags(benchmark_cpu_info_);
+    ASSERT_EQ(0, RGBRotate(src_rgb, src_stride, dst_rgb, dw * 3, w, h, mode));
+    // Independent coordinate reference verification.
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        int dx = x, dy = y;
+        if (mode == kRotate90) {
+          dx = h - 1 - y;
+          dy = x;
+        } else if (mode == kRotate180) {
+          dx = w - 1 - x;
+          dy = h - 1 - y;
+        } else if (mode == kRotate270) {
+          dx = y;
+          dy = w - 1 - x;
+        }
+        for (int c = 0; c < 3; ++c) {
+          ref_rgb[(dy * dw + dx) * 3 + c] = src_rgb[(y * w + x) * 3 + c];
+        }
+      }
+    }
+    ASSERT_EQ(0, memcmp(ref_rgb, dst_rgb, dw * 3 * dh)) << "mode=" << mode;
+    free_aligned_buffer_page_end(dst_rgb);
+    free_aligned_buffer_page_end(ref_rgb);
+  }
+  // Invalid arguments should return -1.
+  uint8_t dummy[12] = {0};
+  EXPECT_EQ(-1, RGBRotate(nullptr, 3, dummy, 3, 1, 1, kRotate90));
+  EXPECT_EQ(-1, RGBRotate(dummy, 3, nullptr, 3, 1, 1, kRotate90));
+  EXPECT_EQ(-1, RGBRotate(dummy, 3, dummy, 3, 0, 1, kRotate90));
+  EXPECT_EQ(-1, RGBRotate(dummy, 3, dummy, 3, 1, 0, kRotate90));
+  free_aligned_buffer_page_end(src_rgb);
 }
 
 static void TestRotatePlane(int src_width,
