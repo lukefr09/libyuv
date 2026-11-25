@@ -276,6 +276,146 @@ int ARGBRotate(const uint8_t* src_argb,
   return -1;
 }
 
+static int TransposeRGB(const uint8_t* src_rgb,
+                        int src_stride_rgb,
+                        uint8_t* dst_rgb,
+                        int dst_stride_rgb,
+                        int width,
+                        int height) {
+  if (!src_rgb || !dst_rgb || width <= 0 || height <= 0) {
+    return -1;
+  }
+  void (*TransposeRGBWxH)(const uint8_t* src, int src_stride, uint8_t* dst,
+                          int dst_stride, int width, int height) =
+      TransposeRGBWxH_C;
+#if defined(HAS_TRANSPOSERGBWX8_AVX2)
+  if (TestCpuFlag(kCpuHasAVX2)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_AVX2;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWX16_AVX512BW)
+  if (TestCpuFlag(kCpuHasAVX512BW)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_AVX512BW;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWX16_AVX512VBMI)
+  if (TestCpuFlag(kCpuHasAVX512VBMI) && TestCpuFlag(kCpuHasAVX512BW)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_AVX512VBMI;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWXH_ACEV1)
+  if (TestCpuFlag(kCpuHasACEV1) && TestCpuFlag(kCpuHasAVX512VBMI) &&
+      TestCpuFlag(kCpuHasAVX512BW)) {
+    TransposeRGBWxH = TransposeRGBWxH_ACEV1;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWX16_NEON) || defined(HAS_TRANSPOSERGBWX4_NEON)
+  if (TestCpuFlag(kCpuHasNEON)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_NEON;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWXH_RVV)
+  if (TestCpuFlag(kCpuHasRVV)) {
+    TransposeRGBWxH = TransposeRGBWxH_RVV;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWXH_HVX)
+  if (TestCpuFlag(kCpuHasHVX)) {
+    TransposeRGBWxH = TransposeRGBWxH_HVX;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWX8_LASX)
+  if (TestCpuFlag(kCpuHasLASX)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_LASX;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWX8_WASMSIMD)
+  if (TestCpuFlag(kCpuHasWASMSIMD)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_WASMSIMD;
+  }
+#endif
+  TransposeRGBWxH(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb, width,
+                  height);
+  return 0;
+}
+
+static int RGBRotate90(const uint8_t* src_rgb,
+                       int src_stride_rgb,
+                       uint8_t* dst_rgb,
+                       int dst_stride_rgb,
+                       int width,
+                       int height) {
+  // Rotate by 90 is a TransposeRGB with the source read from bottom to top.
+  src_rgb += (ptrdiff_t)src_stride_rgb * (height - 1);
+  src_stride_rgb = -src_stride_rgb;
+  return TransposeRGB(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb, width,
+                      height);
+}
+
+static int RGBRotate270(const uint8_t* src_rgb,
+                        int src_stride_rgb,
+                        uint8_t* dst_rgb,
+                        int dst_stride_rgb,
+                        int width,
+                        int height) {
+  // Rotate by 270 is a TransposeRGB with the destination written bottom to top.
+  dst_rgb += (ptrdiff_t)dst_stride_rgb * (width - 1);
+  dst_stride_rgb = -dst_stride_rgb;
+  return TransposeRGB(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb, width,
+                      height);
+}
+
+static int RGBRotate180(const uint8_t* src_rgb,
+                        int src_stride_rgb,
+                        uint8_t* dst_rgb,
+                        int dst_stride_rgb,
+                        int width,
+                        int height) {
+  // Rotate by 180 is a vertical flip (negative height) and horizontal mirror.
+  return RGB24Mirror(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb, width,
+                     -height);
+}
+
+LIBYUV_API
+int RGBRotate(const uint8_t* src_rgb,
+              int src_stride_rgb,
+              uint8_t* dst_rgb,
+              int dst_stride_rgb,
+              int width,
+              int height,
+              enum RotationMode mode) {
+  if (!src_rgb || width <= 0 || width > INT_MAX / 3 || height == 0 ||
+      height == INT_MIN || !dst_rgb) {
+    return -1;
+  }
+
+  // Negative height means invert the image.
+  if (height < 0) {
+    height = -height;
+    src_rgb = src_rgb + (ptrdiff_t)(height - 1) * src_stride_rgb;
+    src_stride_rgb = -src_stride_rgb;
+  }
+
+  switch (mode) {
+    case kRotate0:
+      CopyPlane(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb, width * 3,
+                height);
+      return 0;
+    case kRotate90:
+      return RGBRotate90(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb,
+                         width, height);
+    case kRotate270:
+      return RGBRotate270(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb,
+                          width, height);
+    case kRotate180:
+      return RGBRotate180(src_rgb, src_stride_rgb, dst_rgb, dst_stride_rgb,
+                          width, height);
+    default:
+      break;
+  }
+  return -1;
+}
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv

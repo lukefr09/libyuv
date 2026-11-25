@@ -8,6 +8,8 @@
  *  be found in the AUTHORS file in the root of the source tree.
  */
 
+#include <string.h>
+
 #include "libyuv/rotate.h"
 #include "libyuv/rotate_row.h"
 
@@ -191,6 +193,152 @@ TANY16(TransposeWx16_16_Any_LASX, TransposeWx16_16_LASX, 7, 16)
 TANY16(TransposeWx8_16_Any_WASMSIMD, TransposeWx8_16_WASMSIMD, 7, 8)
 #endif
 #undef TANY16
+
+#if defined(HAS_TRANSPOSERGBWX8_AVX2) ||                                       \
+    defined(HAS_TRANSPOSERGBWX16_AVX512BW) ||                                  \
+    defined(HAS_TRANSPOSERGBWX16_AVX512VBMI) ||                                \
+    defined(HAS_TRANSPOSERGBWX16_NEON) || defined(HAS_TRANSPOSERGBWX4_NEON) || \
+    defined(HAS_TRANSPOSERGBWX8_LASX) || defined(HAS_TRANSPOSERGBWX8_WASMSIMD)
+typedef void (*TransposeRGBStripFn)(const uint8_t* src,
+                                    int src_stride,
+                                    uint8_t* dst,
+                                    int dst_stride,
+                                    int width);
+
+// Stage `bh` rows (`1 <= bh <= tile_h`) x `width` columns through a padded
+// stack tile and invoke `tpos` (fixed-height SIMD kernel with width step
+// `wstep`, which may read up to 4 extra trailing bytes on the last 4-px group).
+static void TransposeRGBTileBuf(const uint8_t* src,
+                                int src_stride,
+                                uint8_t* dst,
+                                int dst_stride,
+                                int width,
+                                int bh,
+                                TransposeRGBStripFn tpos,
+                                int wstep,
+                                int tile_h) {
+  enum { kChunkW = 32, kSrcBufStride = kChunkW * 3 + 16 };
+  uint8_t src_buf[16 * kSrcBufStride];
+  uint8_t dst_buf[kChunkW * 16 * 3];
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const int dst_row_bytes = tile_h * 3;
+  const int out_bytes = bh * 3;
+  int x = 0;
+  while (x < width) {
+    const int cw = (width - x) > kChunkW ? kChunkW : (width - x);
+    const int cw_pad = (cw + wstep - 1) & ~(wstep - 1);
+    const int in_bytes = cw * 3;
+    const int pad_end = cw_pad * 3 + 4;
+    const uint8_t* sp = src + (ptrdiff_t)x * 3;
+    uint8_t* dp = dst + (ptrdiff_t)x * d;
+    int r;
+    for (r = 0; r < bh; ++r) {
+      uint8_t* row = src_buf + r * kSrcBufStride;
+      memcpy(row, sp + (ptrdiff_t)r * s, (size_t)in_bytes);
+      if (pad_end > in_bytes) {
+        memset(row + in_bytes, 0, (size_t)(pad_end - in_bytes));
+      }
+    }
+    for (; r < tile_h; ++r) {
+      memset(src_buf + r * kSrcBufStride, 0, (size_t)pad_end);
+    }
+    tpos(src_buf, kSrcBufStride, dst_buf, dst_row_bytes, cw_pad);
+    for (r = 0; r < cw; ++r) {
+      memcpy(dp + (ptrdiff_t)r * d, dst_buf + r * dst_row_bytes,
+             (size_t)out_bytes);
+    }
+    x += cw;
+  }
+}
+
+static void TransposeRGBStripAny(const uint8_t* src,
+                                 int src_stride,
+                                 uint8_t* dst,
+                                 int dst_stride,
+                                 int width,
+                                 TransposeRGBStripFn tpos,
+                                 int wstep,
+                                 int pad_px,
+                                 int tile_h) {
+  int n = 0;
+  if (width > pad_px) {
+    n = (width - pad_px) & ~(wstep - 1);
+  }
+  if (n > 0) {
+    tpos(src, src_stride, dst, dst_stride, n);
+  }
+  if (n < width) {
+    ptrdiff_t np = n;
+    TransposeRGBTileBuf(src + np * 3, src_stride,
+                        dst + np * (ptrdiff_t)dst_stride, dst_stride, width - n,
+                        tile_h, tpos, wstep, tile_h);
+  }
+}
+
+static void TransposeRGBWxH_Any(const uint8_t* src,
+                                int src_stride,
+                                uint8_t* dst,
+                                int dst_stride,
+                                int width,
+                                int height,
+                                TransposeRGBStripFn tpos,
+                                int wstep,
+                                int pad_px,
+                                int tile_h) {
+  const ptrdiff_t s = src_stride;
+  if (height >= tile_h) {
+    do {
+      TransposeRGBStripAny(src, src_stride, dst, dst_stride, width, tpos, wstep,
+                           pad_px, tile_h);
+      src += (ptrdiff_t)tile_h * s;
+      dst += tile_h * 3;
+      height -= tile_h;
+    } while (height >= tile_h);
+    if (height > 0) {
+      ptrdiff_t back = tile_h - height;
+      TransposeRGBStripAny(src - back * s, src_stride, dst - back * 3,
+                           dst_stride, width, tpos, wstep, pad_px, tile_h);
+    }
+    return;
+  }
+  TransposeRGBTileBuf(src, src_stride, dst, dst_stride, width, height, tpos,
+                      wstep, tile_h);
+}
+
+#define TANYRGB_WXH(NAMEANY, TPOS_SIMD, WSTEP, PAD_PX, TILE_H)           \
+  void NAMEANY(const uint8_t* src, int src_stride, uint8_t* dst,         \
+               int dst_stride, int width, int height) {                  \
+    TransposeRGBWxH_Any(src, src_stride, dst, dst_stride, width, height, \
+                        TPOS_SIMD, WSTEP, PAD_PX, TILE_H);               \
+  }
+
+#ifdef HAS_TRANSPOSERGBWX8_AVX2
+TANYRGB_WXH(TransposeRGBWxH_Any_AVX2, TransposeRGBWx8_AVX2, 4, 2, 8)
+#endif
+#ifdef HAS_TRANSPOSERGBWX16_AVX512BW
+TANYRGB_WXH(TransposeRGBWxH_Any_AVX512BW, TransposeRGBWx16_AVX512BW, 1, 0, 16)
+#endif
+#ifdef HAS_TRANSPOSERGBWX16_AVX512VBMI
+TANYRGB_WXH(TransposeRGBWxH_Any_AVX512VBMI,
+            TransposeRGBWx16_AVX512VBMI,
+            16,
+            0,
+            16)
+#endif
+#ifdef HAS_TRANSPOSERGBWX16_NEON
+TANYRGB_WXH(TransposeRGBWxH_Any_NEON, TransposeRGBWx16_NEON, 4, 2, 16)
+#elif defined(HAS_TRANSPOSERGBWX4_NEON)
+TANYRGB_WXH(TransposeRGBWxH_Any_NEON, TransposeRGBWx4_NEON, 4, 0, 4)
+#endif
+#ifdef HAS_TRANSPOSERGBWX8_LASX
+TANYRGB_WXH(TransposeRGBWxH_Any_LASX, TransposeRGBWx8_LASX, 4, 2, 8)
+#endif
+#ifdef HAS_TRANSPOSERGBWX8_WASMSIMD
+TANYRGB_WXH(TransposeRGBWxH_Any_WASMSIMD, TransposeRGBWx8_WASMSIMD, 4, 2, 8)
+#endif
+#undef TANYRGB_WXH
+#endif
 
 #ifdef __cplusplus
 }  // extern "C"
