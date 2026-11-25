@@ -636,6 +636,293 @@ void TransposeWx8_16_NEON(const uint16_t* src,
         "v17", "v18", "v19", "v20", "v21", "v22", "v23");
 }
 
+#if defined(HAS_TRANSPOSEWXH_24_NEON)
+alignas(16) static const uint8_t kExp24To32Lo_NEON[16] = {
+    0, 1, 2, 0xff, 3, 4, 5, 0xff, 6, 7, 8, 0xff, 9, 10, 11, 0xff};
+alignas(16) static const uint8_t kExp24To32Hi_NEON[16] = {
+    4, 5, 6, 0xff, 7, 8, 9, 0xff, 10, 11, 12, 0xff, 13, 14, 15, 0xff};
+alignas(16) static const uint8_t kPack32To24A_NEON[16] = {
+    0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 0xff, 0xff, 0xff, 0xff};
+// Bytes 0..7 = px5.1,px5.2,px6.0..2,px7.0..2; bytes 12..15 = px4.0..2,px5.0.
+alignas(16) static const uint8_t kPack32To24B_NEON[16] = {
+    5, 6, 8, 9, 10, 12, 13, 14, 0xff, 0xff, 0xff, 0xff, 0, 1, 2, 4};
+
+static inline void Copy3_NEON64(uint8_t* dst, const uint8_t* src) {
+  dst[0] = src[0];
+  dst[1] = src[1];
+  dst[2] = src[2];
+}
+
+// Transpose 4x4 24-bit pixels using 1-reg tbl with exact 12-byte loads/stores.
+static void Transpose4x4_24_NEON(const uint8_t* src,
+                                 ptrdiff_t s,
+                                 uint8_t* dst,
+                                 ptrdiff_t d,
+                                 int count4) {
+  const uint8_t* t;
+  asm volatile(
+      "ldr  q28, [%[elo]]                      \n"
+      "ldr  q30, [%[pa]]                       \n"
+      "1:                                      \n"
+      "mov  %[t], %[src]                       \n"
+      "ldr  d0, [%[t]]                         \n"
+      "ldr  s4, [%[t], #8]                     \n"
+      "ins  v0.s[2], v4.s[0]                   \n"
+      "add  %[t], %[t], %[s]                   \n"
+      "ldr  d1, [%[t]]                         \n"
+      "ldr  s5, [%[t], #8]                     \n"
+      "ins  v1.s[2], v5.s[0]                   \n"
+      "add  %[t], %[t], %[s]                   \n"
+      "ldr  d2, [%[t]]                         \n"
+      "ldr  s6, [%[t], #8]                     \n"
+      "ins  v2.s[2], v6.s[0]                   \n"
+      "add  %[t], %[t], %[s]                   \n"
+      "ldr  d3, [%[t]]                         \n"
+      "ldr  s7, [%[t], #8]                     \n"
+      "ins  v3.s[2], v7.s[0]                   \n"
+      "add  %[src], %[src], #12                \n"
+      "tbl  v0.16b, {v0.16b}, v28.16b          \n"
+      "tbl  v1.16b, {v1.16b}, v28.16b          \n"
+      "tbl  v2.16b, {v2.16b}, v28.16b          \n"
+      "tbl  v3.16b, {v3.16b}, v28.16b          \n"
+      "trn1 v4.4s, v0.4s, v1.4s                \n"
+      "trn2 v5.4s, v0.4s, v1.4s                \n"
+      "trn1 v6.4s, v2.4s, v3.4s                \n"
+      "trn2 v7.4s, v2.4s, v3.4s                \n"
+      "trn1 v0.2d, v4.2d, v6.2d                \n"
+      "trn1 v1.2d, v5.2d, v7.2d                \n"
+      "trn2 v2.2d, v4.2d, v6.2d                \n"
+      "trn2 v3.2d, v5.2d, v7.2d                \n"
+      "tbl  v0.16b, {v0.16b}, v30.16b          \n"
+      "tbl  v1.16b, {v1.16b}, v30.16b          \n"
+      "tbl  v2.16b, {v2.16b}, v30.16b          \n"
+      "tbl  v3.16b, {v3.16b}, v30.16b          \n"
+      "subs %w[cnt], %w[cnt], #4               \n"
+      "mov  %[t], %[dst]                       \n"
+      "str  d0, [%[t]], #8                     \n"
+      "st1  {v0.s}[2], [%[t]]                  \n"
+      "add  %[dst], %[dst], %[d]               \n"
+      "mov  %[t], %[dst]                       \n"
+      "str  d1, [%[t]], #8                     \n"
+      "st1  {v1.s}[2], [%[t]]                  \n"
+      "add  %[dst], %[dst], %[d]               \n"
+      "mov  %[t], %[dst]                       \n"
+      "str  d2, [%[t]], #8                     \n"
+      "st1  {v2.s}[2], [%[t]]                  \n"
+      "add  %[dst], %[dst], %[d]               \n"
+      "mov  %[t], %[dst]                       \n"
+      "str  d3, [%[t]], #8                     \n"
+      "st1  {v3.s}[2], [%[t]]                  \n"
+      "add  %[dst], %[dst], %[d]               \n"
+      "b.gt 1b                                 \n"
+      : [src] "+r"(src), [dst] "+r"(dst), [cnt] "+r"(count4), [t] "=&r"(t)
+      : [s] "r"(s), [d] "r"(d), [elo] "r"(kExp24To32Lo_NEON),
+        [pa] "r"(kPack32To24A_NEON)
+      : "memory", "cc", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v28",
+        "v30");
+}
+
+// Transpose arbitrary WxH 24-bit RGB plane using 8x8 1-reg tbl tiles (avoiding
+// slow ld3/st3 and 2-reg tbl on Cortex-A510 and modern Arm/Apple cores).
+void TransposeWxH_24_NEON(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width,
+                          int height) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const int w8 = width & ~7;
+  const int w4 = width & ~3;
+
+  while (height >= 8) {
+    if (w8 > 0) {
+      const uint8_t* sp = src;
+      uint8_t* dp = dst;
+      int cnt = w8;
+      const uint8_t* t;
+      asm volatile(
+          "ldr  q28, [%[elo]]                     \n"
+          "ldr  q29, [%[ehi]]                     \n"
+          "ldr  q30, [%[pa]]                      \n"
+          "ldr  q31, [%[pb]]                      \n"
+          "1:                                     \n"
+          "mov  %[t], %[sp]                       \n"
+          "ldr  q0, [%[t]]                        \n"
+          "ldr  q8, [%[t], #8]                    \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q1, [%[t]]                        \n"
+          "ldr  q9, [%[t], #8]                    \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q2, [%[t]]                        \n"
+          "ldr  q10, [%[t], #8]                   \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q3, [%[t]]                        \n"
+          "ldr  q11, [%[t], #8]                   \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q4, [%[t]]                        \n"
+          "ldr  q12, [%[t], #8]                   \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q5, [%[t]]                        \n"
+          "ldr  q13, [%[t], #8]                   \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q6, [%[t]]                        \n"
+          "ldr  q14, [%[t], #8]                   \n"
+          "add  %[t], %[t], %[s]                  \n"
+          "ldr  q7, [%[t]]                        \n"
+          "ldr  q15, [%[t], #8]                   \n"
+          "add  %[sp], %[sp], #24                 \n"
+          // Left 4 columns (TL + BL)
+          "tbl  v0.16b, {v0.16b}, v28.16b         \n"
+          "tbl  v1.16b, {v1.16b}, v28.16b         \n"
+          "tbl  v2.16b, {v2.16b}, v28.16b         \n"
+          "tbl  v3.16b, {v3.16b}, v28.16b         \n"
+          "tbl  v4.16b, {v4.16b}, v28.16b         \n"
+          "tbl  v5.16b, {v5.16b}, v28.16b         \n"
+          "tbl  v6.16b, {v6.16b}, v28.16b         \n"
+          "tbl  v7.16b, {v7.16b}, v28.16b         \n"
+          "trn1 v16.4s, v0.4s, v1.4s              \n"
+          "trn2 v17.4s, v0.4s, v1.4s              \n"
+          "trn1 v18.4s, v2.4s, v3.4s              \n"
+          "trn2 v19.4s, v2.4s, v3.4s              \n"
+          "trn1 v0.2d, v16.2d, v18.2d             \n"
+          "trn1 v1.2d, v17.2d, v19.2d             \n"
+          "trn2 v2.2d, v16.2d, v18.2d             \n"
+          "trn2 v3.2d, v17.2d, v19.2d             \n"
+          "trn1 v16.4s, v4.4s, v5.4s              \n"
+          "trn2 v17.4s, v4.4s, v5.4s              \n"
+          "trn1 v18.4s, v6.4s, v7.4s              \n"
+          "trn2 v19.4s, v6.4s, v7.4s              \n"
+          "trn1 v4.2d, v16.2d, v18.2d             \n"
+          "trn1 v5.2d, v17.2d, v19.2d             \n"
+          "trn2 v6.2d, v16.2d, v18.2d             \n"
+          "trn2 v7.2d, v17.2d, v19.2d             \n"
+          "tbl  v0.16b, {v0.16b}, v30.16b         \n"
+          "tbl  v4.16b, {v4.16b}, v31.16b         \n"
+          "tbl  v1.16b, {v1.16b}, v30.16b         \n"
+          "tbl  v5.16b, {v5.16b}, v31.16b         \n"
+          "tbl  v2.16b, {v2.16b}, v30.16b         \n"
+          "tbl  v6.16b, {v6.16b}, v31.16b         \n"
+          "tbl  v3.16b, {v3.16b}, v30.16b         \n"
+          "tbl  v7.16b, {v7.16b}, v31.16b         \n"
+          "ins  v0.s[3], v4.s[3]                  \n"
+          "ins  v1.s[3], v5.s[3]                  \n"
+          "ins  v2.s[3], v6.s[3]                  \n"
+          "ins  v3.s[3], v7.s[3]                  \n"
+          "str  q0, [%[dp]]                       \n"
+          "str  d4, [%[dp], #16]                  \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "str  q1, [%[dp]]                       \n"
+          "str  d5, [%[dp], #16]                  \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "str  q2, [%[dp]]                       \n"
+          "str  d6, [%[dp], #16]                  \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "str  q3, [%[dp]]                       \n"
+          "str  d7, [%[dp], #16]                  \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          // Right 4 columns (TR + BR)
+          "tbl  v8.16b, {v8.16b}, v29.16b         \n"
+          "tbl  v9.16b, {v9.16b}, v29.16b         \n"
+          "tbl  v10.16b, {v10.16b}, v29.16b       \n"
+          "tbl  v11.16b, {v11.16b}, v29.16b       \n"
+          "tbl  v12.16b, {v12.16b}, v29.16b       \n"
+          "tbl  v13.16b, {v13.16b}, v29.16b       \n"
+          "tbl  v14.16b, {v14.16b}, v29.16b       \n"
+          "tbl  v15.16b, {v15.16b}, v29.16b       \n"
+          "trn1 v16.4s, v8.4s, v9.4s              \n"
+          "trn2 v17.4s, v8.4s, v9.4s              \n"
+          "trn1 v18.4s, v10.4s, v11.4s            \n"
+          "trn2 v19.4s, v10.4s, v11.4s            \n"
+          "trn1 v8.2d, v16.2d, v18.2d             \n"
+          "trn1 v9.2d, v17.2d, v19.2d             \n"
+          "trn2 v10.2d, v16.2d, v18.2d            \n"
+          "trn2 v11.2d, v17.2d, v19.2d            \n"
+          "trn1 v16.4s, v12.4s, v13.4s            \n"
+          "trn2 v17.4s, v12.4s, v13.4s            \n"
+          "trn1 v18.4s, v14.4s, v15.4s            \n"
+          "trn2 v19.4s, v14.4s, v15.4s            \n"
+          "trn1 v12.2d, v16.2d, v18.2d            \n"
+          "trn1 v13.2d, v17.2d, v19.2d            \n"
+          "trn2 v14.2d, v16.2d, v18.2d            \n"
+          "trn2 v15.2d, v17.2d, v19.2d            \n"
+          "tbl  v8.16b, {v8.16b}, v30.16b         \n"
+          "tbl  v12.16b, {v12.16b}, v31.16b       \n"
+          "tbl  v9.16b, {v9.16b}, v30.16b         \n"
+          "tbl  v13.16b, {v13.16b}, v31.16b       \n"
+          "tbl  v10.16b, {v10.16b}, v30.16b       \n"
+          "tbl  v14.16b, {v14.16b}, v31.16b       \n"
+          "tbl  v11.16b, {v11.16b}, v30.16b       \n"
+          "tbl  v15.16b, {v15.16b}, v31.16b       \n"
+          "ins  v8.s[3], v12.s[3]                 \n"
+          "ins  v9.s[3], v13.s[3]                 \n"
+          "ins  v10.s[3], v14.s[3]                \n"
+          "ins  v11.s[3], v15.s[3]                \n"
+          "subs %w[cnt], %w[cnt], #8              \n"
+          "str  q8, [%[dp]]                       \n"
+          "str  d12, [%[dp], #16]                 \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "str  q9, [%[dp]]                       \n"
+          "str  d13, [%[dp], #16]                 \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "str  q10, [%[dp]]                      \n"
+          "str  d14, [%[dp], #16]                 \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "str  q11, [%[dp]]                      \n"
+          "str  d15, [%[dp], #16]                 \n"
+          "add  %[dp], %[dp], %[d]                \n"
+          "b.gt 1b                                \n"
+          : [sp] "+r"(sp), [dp] "+r"(dp), [cnt] "+r"(cnt), [t] "=&r"(t)
+          : [s] "r"(s), [d] "r"(d), [elo] "r"(kExp24To32Lo_NEON),
+            [ehi] "r"(kExp24To32Hi_NEON), [pa] "r"(kPack32To24A_NEON),
+            [pb] "r"(kPack32To24B_NEON)
+          : "memory", "cc", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+            "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17",
+            "v18", "v19", "v28", "v29", "v30", "v31");
+    }
+    if (width & 4) {
+      Transpose4x4_24_NEON(src + (ptrdiff_t)w8 * 3, s, dst + (ptrdiff_t)w8 * d,
+                           d, 4);
+      Transpose4x4_24_NEON(src + 4 * s + (ptrdiff_t)w8 * 3, s,
+                           dst + (ptrdiff_t)w8 * d + 12, d, 4);
+    }
+    for (int x = w4; x < width; ++x) {
+      uint8_t* dp = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < 8; ++y) {
+        Copy3_NEON64(dp + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+    src += 8 * s;
+    dst += 24;
+    height -= 8;
+  }
+
+  if (height >= 4) {
+    if (w4 > 0) {
+      Transpose4x4_24_NEON(src, s, dst, d, w4);
+    }
+    for (int x = w4; x < width; ++x) {
+      uint8_t* dp = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < 4; ++y) {
+        Copy3_NEON64(dp + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+    src += 4 * s;
+    dst += 12;
+    height -= 4;
+  }
+
+  if (height > 0) {
+    for (int x = 0; x < width; ++x) {
+      uint8_t* dp = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < height; ++y) {
+        Copy3_NEON64(dp + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+  }
+}
+#endif  // defined(HAS_TRANSPOSEWXH_24_NEON)
+
 #endif  // !defined(LIBYUV_DISABLE_NEON) && defined(__aarch64__)
 
 #ifdef __cplusplus

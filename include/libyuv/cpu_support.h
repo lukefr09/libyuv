@@ -139,8 +139,9 @@ extern "C" {
 #endif
 
 #if defined(GCC_HAS_ACEV1)
-#define LIBYUV_TARGET_ACEV1 \
-  __attribute__((target("amx-tile,avx512bw,avx512vl,avx512f,bmi2")))
+#define LIBYUV_TARGET_ACEV1                                              \
+  __attribute__((target("amx-tile,avx512vbmi,avx512bw,avx512vl,avx512f," \
+                        "bmi2")))
 #elif !defined(LIBYUV_ENABLE_ROWWIN) && \
     !(defined(_MSC_VER) && !defined(__clang__))
 #define LIBYUV_TARGET_ACEV1

@@ -311,6 +311,84 @@ void TransposeWx8_16_WASMSIMD(const uint16_t* src,
 }
 #endif  // HAS_TRANSPOSEWX8_16_WASMSIMD
 
+#if defined(HAS_TRANSPOSEWXH_24_WASMSIMD)
+static inline void Copy3_WASMSIMD(uint8_t* dst, const uint8_t* src) {
+  dst[0] = src[0];
+  dst[1] = src[1];
+  dst[2] = src[2];
+}
+
+static inline v128_t Load12_WASMSIMD(const uint8_t* ptr) {
+  v128_t v = wasm_v128_load64_zero(ptr);
+  return wasm_v128_load32_lane(ptr + 8, v, 2);
+}
+
+static inline void Store12_WASMSIMD(uint8_t* ptr, v128_t v) {
+  wasm_v128_store64_lane(ptr, v, 0);
+  wasm_v128_store32_lane(ptr + 8, v, 2);
+}
+
+static inline v128_t Expand24To32_WASMSIMD(v128_t v) {
+  return wasm_i8x16_shuffle(v, v, 0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11,
+                            0);
+}
+
+static inline v128_t Pack32To24_WASMSIMD(v128_t v) {
+  return wasm_i8x16_shuffle(v, v, 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 0, 0,
+                            0, 0);
+}
+
+void TransposeWxH_24_WASMSIMD(const uint8_t* src,
+                              int src_stride,
+                              uint8_t* dst,
+                              int dst_stride,
+                              int width,
+                              int height) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const int w4 = width & ~3;
+
+  while (height >= 4) {
+    const uint8_t* sp = src;
+    uint8_t* dp = dst;
+    for (int x = 0; x < w4; x += 4) {
+      v128_t r0 = Expand24To32_WASMSIMD(Load12_WASMSIMD(sp));
+      v128_t r1 = Expand24To32_WASMSIMD(Load12_WASMSIMD(sp + s));
+      v128_t r2 = Expand24To32_WASMSIMD(Load12_WASMSIMD(sp + s * 2));
+      v128_t r3 = Expand24To32_WASMSIMD(Load12_WASMSIMD(sp + s * 3));
+      v128_t a0 = ZIPLO32(r0, r1);
+      v128_t a1 = ZIPHI32(r0, r1);
+      v128_t a2 = ZIPLO32(r2, r3);
+      v128_t a3 = ZIPHI32(r2, r3);
+      Store12_WASMSIMD(dp, Pack32To24_WASMSIMD(ZIPLO64(a0, a2)));
+      Store12_WASMSIMD(dp + d, Pack32To24_WASMSIMD(ZIPHI64(a0, a2)));
+      Store12_WASMSIMD(dp + d * 2, Pack32To24_WASMSIMD(ZIPLO64(a1, a3)));
+      Store12_WASMSIMD(dp + d * 3, Pack32To24_WASMSIMD(ZIPHI64(a1, a3)));
+      sp += 12;
+      dp += d * 4;
+    }
+    for (int x = w4; x < width; ++x) {
+      uint8_t* dp_row = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < 4; ++y) {
+        Copy3_WASMSIMD(dp_row + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+    src += 4 * s;
+    dst += 12;
+    height -= 4;
+  }
+
+  if (height > 0) {
+    for (int x = 0; x < width; ++x) {
+      uint8_t* dp_row = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < height; ++y) {
+        Copy3_WASMSIMD(dp_row + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+  }
+}
+#endif  // HAS_TRANSPOSEWXH_24_WASMSIMD
+
 #undef ZIPLO8
 #undef ZIPHI8
 #undef ZIPLO16

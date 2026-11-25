@@ -110,6 +110,28 @@ void TransposeWx8_16_C(const uint16_t* src,
   }
 }
 
+static inline void Copy3(uint8_t* dst, const uint8_t* src) {
+  dst[0] = src[0];
+  dst[1] = src[1];
+  dst[2] = src[2];
+}
+
+void TransposeWxH_24_C(const uint8_t* src,
+                       int src_stride,
+                       uint8_t* dst,
+                       int dst_stride,
+                       int width,
+                       int height) {
+  int i;
+  for (i = 0; i < width; ++i) {
+    int j;
+    for (j = 0; j < height; ++j) {
+      Copy3(dst + (ptrdiff_t)i * dst_stride + j * 3,
+            src + (ptrdiff_t)j * src_stride + i * 3);
+    }
+  }
+}
+
 static inline void Copy4(uint8_t* dst, const uint8_t* src) {
   dst[0] = src[0];
   dst[1] = src[1];

@@ -1040,7 +1040,8 @@ TEST_F(LibYUVRotateTest, TransposeWxH_32_Test) {
       TransposeWxH_32_AVX2(src + (ptrdiff_t)(h - 1) * src_stride, -src_stride,
                            dst_opt + (ptrdiff_t)(w - 1) * dst_stride,
                            -dst_stride, w, h);
-      ASSERT_EQ(0, memcmp(dst_c, dst_opt, dst_bytes)) << "neg " << w << "x" << h;
+      ASSERT_EQ(0, memcmp(dst_c, dst_opt, dst_bytes))
+          << "neg " << w << "x" << h;
     }
   }
 
@@ -1253,6 +1254,165 @@ TEST_F(LibYUVRotateTest, TransposeWxH_32_ACEV1_Test) {
   free_aligned_buffer_page_end(dst_pixels_opt);
 }
 #endif  // defined(HAS_TRANSPOSEWXH_32_ACEV1)
+
+#if defined(HAS_TRANSPOSEWXH_24_AVX2) ||                                       \
+    defined(HAS_TRANSPOSEWXH_24_AVX512BW) ||                                   \
+    defined(HAS_TRANSPOSEWXH_24_AVX512VBMI) ||                                 \
+    defined(HAS_TRANSPOSEWXH_24_ACEV1) || defined(HAS_TRANSPOSEWXH_24_NEON) || \
+    defined(HAS_TRANSPOSEWXH_24_SME) || defined(HAS_TRANSPOSEWXH_24_LSX) ||    \
+    defined(HAS_TRANSPOSEWXH_24_LASX) || defined(HAS_TRANSPOSEWXH_24_RVV) ||   \
+    defined(HAS_TRANSPOSEWXH_24_WASMSIMD) || defined(HAS_TRANSPOSEWXH_24_HVX)
+static void TestTransposeWxH_24(
+    void (*fn)(const uint8_t*, int, uint8_t*, int, int, int)) {
+  const int kMaxW = 65;
+  const int kMaxH = 65;
+  const int kMaxBytes = kMaxW * kMaxH * 3;
+  align_buffer_page_end(src_pixels, kMaxBytes);
+  align_buffer_page_end(dst_pixels_c, kMaxBytes);
+  align_buffer_page_end(dst_pixels_opt, kMaxBytes);
+  MemRandomize(src_pixels, kMaxBytes);
+
+  auto check = [&](int w, int h) {
+    const int src_stride = w * 3;
+    const int dst_stride = h * 3;
+    const int src_bytes = src_stride * h;
+    const int dst_bytes = dst_stride * w;
+    const uint8_t* src = src_pixels + kMaxBytes - src_bytes;
+    uint8_t* dst_c = dst_pixels_c + kMaxBytes - dst_bytes;
+    uint8_t* dst_opt = dst_pixels_opt + kMaxBytes - dst_bytes;
+
+    memset(dst_c, 1, dst_bytes);
+    memset(dst_opt, 2, dst_bytes);
+    TransposeWxH_24_C(src, src_stride, dst_c, dst_stride, w, h);
+    fn(src, src_stride, dst_opt, dst_stride, w, h);
+    ASSERT_EQ(0, memcmp(dst_c, dst_opt, dst_bytes)) << w << "x" << h;
+
+    memset(dst_c, 3, dst_bytes);
+    memset(dst_opt, 4, dst_bytes);
+    TransposeWxH_24_C(src + (ptrdiff_t)(h - 1) * src_stride, -src_stride,
+                      dst_c + (ptrdiff_t)(w - 1) * dst_stride, -dst_stride, w,
+                      h);
+    fn(src + (ptrdiff_t)(h - 1) * src_stride, -src_stride,
+       dst_opt + (ptrdiff_t)(w - 1) * dst_stride, -dst_stride, w, h);
+    ASSERT_EQ(0, memcmp(dst_c, dst_opt, dst_bytes)) << "neg " << w << "x" << h;
+  };
+
+  for (int h = 1; h <= 35; ++h) {
+    for (int w = 1; w <= 35; ++w) {
+      check(w, h);
+    }
+  }
+  const int kBig[] = {42, 47, 48, 49, 63, 64, 65};
+  for (int h : kBig) {
+    for (int w : {1, 3, 7, 8, 15, 16, 21, 22, 31, 32, 33, 63, 64, 65}) {
+      check(w, h);
+    }
+  }
+
+  free_aligned_buffer_page_end(src_pixels);
+  free_aligned_buffer_page_end(dst_pixels_c);
+  free_aligned_buffer_page_end(dst_pixels_opt);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_AVX2)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_AVX2_Test) {
+  if (!TestCpuFlag(kCpuHasAVX2)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_AVX2);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_AVX512BW)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_AVX512BW_Test) {
+  if (!TestCpuFlag(kCpuHasAVX512BW)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_AVX512BW);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_AVX512VBMI)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_AVX512VBMI_Test) {
+  if (!TestCpuFlag(kCpuHasAVX512VBMI)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_AVX512VBMI);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_ACEV1)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_ACEV1_Test) {
+  if (!TestCpuFlag(kCpuHasACEV1)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_ACEV1);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_NEON)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_NEON_Test) {
+  if (!TestCpuFlag(kCpuHasNEON)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_NEON);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_SME)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_SME_Test) {
+  if (!TestCpuFlag(kCpuHasSME)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_SME);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_LSX)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_LSX_Test) {
+  if (!TestCpuFlag(kCpuHasLSX)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_LSX);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_LASX)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_LASX_Test) {
+  if (!TestCpuFlag(kCpuHasLASX)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_LASX);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_RVV)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_RVV_Test) {
+  if (!TestCpuFlag(kCpuHasRVV)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_RVV);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_WASMSIMD)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_WASMSIMD_Test) {
+  if (!TestCpuFlag(kCpuHasWASMSIMD)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_WASMSIMD);
+}
+#endif
+
+#if defined(HAS_TRANSPOSEWXH_24_HVX)
+TEST_F(LibYUVRotateTest, TransposeWxH_24_HVX_Test) {
+  if (!TestCpuFlag(kCpuHasHVX)) {
+    return;
+  }
+  TestTransposeWxH_24(TransposeWxH_24_HVX);
+}
+#endif
 
 #endif  // ENABLE_ROW_TESTS
 

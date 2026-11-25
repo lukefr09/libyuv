@@ -25,6 +25,7 @@ LOCAL_OBJ_FILES = \
 	source/rotate_any.o\
 	source/rotate_argb.o\
 	source/rotate_common.o\
+	source/rotate_rgb.o\
 	source/row_any.o\
 	source/row_common.o\
 	source/scale.o\

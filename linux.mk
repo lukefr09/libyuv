@@ -38,6 +38,7 @@ LOCAL_OBJ_FILES := \
 	source/rotate_la.o         \
 	source/rotate_neon.o       \
 	source/rotate_neon64.o     \
+	source/rotate_rgb.o        \
 	source/rotate_rvv.o        \
 	source/rotate_sme.o        \
 	source/rotate_sve.o        \

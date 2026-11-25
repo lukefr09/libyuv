@@ -1301,6 +1301,331 @@ void TransposeWx16_16_LASX(const uint16_t* src,
 }
 #endif  // HAS_TRANSPOSEWX16_16_LASX
 
+#if defined(HAS_TRANSPOSEWXH_24_LSX) || defined(HAS_TRANSPOSEWXH_24_LASX)
+static inline void Copy3_LA(uint8_t* dst, const uint8_t* src) {
+  dst[0] = src[0];
+  dst[1] = src[1];
+  dst[2] = src[2];
+}
+#endif
+
+#ifdef HAS_TRANSPOSEWXH_24_LSX
+void TransposeWxH_24_LSX(const uint8_t* src,
+                         int src_stride,
+                         uint8_t* dst,
+                         int dst_stride,
+                         int width,
+                         int height) {
+  static const uint8_t kExp128[16] = {0, 1, 2, 0, 3, 4,  5,  0,
+                                      6, 7, 8, 0, 9, 10, 11, 0};
+  static const uint8_t kPack128[16] = {0,  1,  2,  4,  5, 6, 8, 9,
+                                       10, 12, 13, 14, 0, 0, 0, 0};
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const int w4 = width & ~3;
+
+  while (height >= 4) {
+    if (w4 > 0) {
+      const uint8_t* sp = src;
+      uint8_t* dp = dst;
+      int cnt = w4 >> 2;
+      const uint8_t* t;
+      uint64_t r0, r1;
+      asm volatile(
+          "vld              $vr16, %[kexp], 0              \n"
+          "vld              $vr17, %[kpack], 0             \n"
+          "1:                                              \n"
+          "move             %[t], %[sp]                    \n"
+          "ld.d             %[r0], %[t], 0                 \n"
+          "ld.w             %[r1], %[t], 8                 \n"
+          "vinsgr2vr.d      $vr0, %[r0], 0                 \n"
+          "vinsgr2vr.w      $vr0, %[r1], 2                 \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "ld.d             %[r0], %[t], 0                 \n"
+          "ld.w             %[r1], %[t], 8                 \n"
+          "vinsgr2vr.d      $vr1, %[r0], 0                 \n"
+          "vinsgr2vr.w      $vr1, %[r1], 2                 \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "ld.d             %[r0], %[t], 0                 \n"
+          "ld.w             %[r1], %[t], 8                 \n"
+          "vinsgr2vr.d      $vr2, %[r0], 0                 \n"
+          "vinsgr2vr.w      $vr2, %[r1], 2                 \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "ld.d             %[r0], %[t], 0                 \n"
+          "ld.w             %[r1], %[t], 8                 \n"
+          "vinsgr2vr.d      $vr3, %[r0], 0                 \n"
+          "vinsgr2vr.w      $vr3, %[r1], 2                 \n"
+          "addi.d           %[sp], %[sp], 12               \n"
+
+          "vshuf.b          $vr0, $vr0, $vr0, $vr16        \n"
+          "vshuf.b          $vr1, $vr1, $vr1, $vr16        \n"
+          "vshuf.b          $vr2, $vr2, $vr2, $vr16        \n"
+          "vshuf.b          $vr3, $vr3, $vr3, $vr16        \n"
+
+          "vilvl.w          $vr4, $vr1, $vr0               \n"
+          "vilvh.w          $vr5, $vr1, $vr0               \n"
+          "vilvl.w          $vr6, $vr3, $vr2               \n"
+          "vilvh.w          $vr7, $vr3, $vr2               \n"
+
+          "vilvl.d          $vr0, $vr6, $vr4               \n"
+          "vilvh.d          $vr1, $vr6, $vr4               \n"
+          "vilvl.d          $vr2, $vr7, $vr5               \n"
+          "vilvh.d          $vr3, $vr7, $vr5               \n"
+
+          "vshuf.b          $vr0, $vr0, $vr0, $vr17        \n"
+          "vshuf.b          $vr1, $vr1, $vr1, $vr17        \n"
+          "vshuf.b          $vr2, $vr2, $vr2, $vr17        \n"
+          "vshuf.b          $vr3, $vr3, $vr3, $vr17        \n"
+
+          "vstelm.d         $vr0, %[dp], 0, 0              \n"
+          "vstelm.w         $vr0, %[dp], 8, 2              \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+          "vstelm.d         $vr1, %[dp], 0, 0              \n"
+          "vstelm.w         $vr1, %[dp], 8, 2              \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+          "vstelm.d         $vr2, %[dp], 0, 0              \n"
+          "vstelm.w         $vr2, %[dp], 8, 2              \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+          "vstelm.d         $vr3, %[dp], 0, 0              \n"
+          "vstelm.w         $vr3, %[dp], 8, 2              \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+          "addi.w           %[cnt], %[cnt], -1             \n"
+          "bnez             %[cnt], 1b                     \n"
+          : [sp] "+r"(sp), [dp] "+r"(dp), [cnt] "+r"(cnt), [t] "=&r"(t),
+            [r0] "=&r"(r0), [r1] "=&r"(r1)
+          : [s] "r"(s), [d] "r"(d), [kexp] "r"(kExp128), [kpack] "r"(kPack128)
+          : "memory", "$vr0", "$vr1", "$vr2", "$vr3", "$vr4", "$vr5", "$vr6",
+            "$vr7", "$vr16", "$vr17");
+    }
+    for (int x = w4; x < width; ++x) {
+      uint8_t* dp_row = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < 4; ++y) {
+        Copy3_LA(dp_row + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+    src += 4 * s;
+    dst += 12;
+    height -= 4;
+  }
+
+  if (height > 0) {
+    for (int x = 0; x < width; ++x) {
+      uint8_t* dp_row = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < height; ++y) {
+        Copy3_LA(dp_row + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+  }
+}
+#endif  // HAS_TRANSPOSEWXH_24_LSX
+
+#ifdef HAS_TRANSPOSEWXH_24_LASX
+void TransposeWxH_24_LASX(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width,
+                          int height) {
+  static const uint8_t kExp256[32] = {0, 1, 2,  0,  3,  4, 5,  0,  6,  7, 8,
+                                      0, 9, 10, 11, 0,  4, 5,  6,  0,  7, 8,
+                                      9, 0, 10, 11, 12, 0, 13, 14, 15, 0};
+  static const uint8_t kPack256[32] = {0,  1, 2,  4,  5,  6,  8, 9, 10, 12, 13,
+                                       14, 0, 0,  0,  0,  0,  1, 2, 4,  5,  6,
+                                       8,  9, 10, 12, 13, 14, 0, 0, 0,  0};
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const int w8 = width & ~7;
+
+  while (height >= 8) {
+    if (w8 > 0) {
+      const uint8_t* sp = src;
+      uint8_t* dp = dst;
+      int cnt = w8 >> 3;
+      const uint8_t* t;
+      asm volatile(
+          "xvld             $xr16, %[kexp], 0              \n"
+          "xvld             $xr17, %[kpack], 0             \n"
+          "1:                                              \n"
+          "move             %[t], %[sp]                    \n"
+          "vld              $vr0, %[t], 0                  \n"
+          "vld              $vr8, %[t], 8                  \n"
+          "xvpermi.q        $xr0, $xr8, 0x02               \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr1, %[t], 0                  \n"
+          "vld              $vr9, %[t], 8                  \n"
+          "xvpermi.q        $xr1, $xr9, 0x02               \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr2, %[t], 0                  \n"
+          "vld              $vr10, %[t], 8                 \n"
+          "xvpermi.q        $xr2, $xr10, 0x02              \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr3, %[t], 0                  \n"
+          "vld              $vr11, %[t], 8                 \n"
+          "xvpermi.q        $xr3, $xr11, 0x02              \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr4, %[t], 0                  \n"
+          "vld              $vr12, %[t], 8                 \n"
+          "xvpermi.q        $xr4, $xr12, 0x02              \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr5, %[t], 0                  \n"
+          "vld              $vr13, %[t], 8                 \n"
+          "xvpermi.q        $xr5, $xr13, 0x02              \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr6, %[t], 0                  \n"
+          "vld              $vr14, %[t], 8                 \n"
+          "xvpermi.q        $xr6, $xr14, 0x02              \n"
+          "add.d            %[t], %[t], %[s]               \n"
+          "vld              $vr7, %[t], 0                  \n"
+          "vld              $vr15, %[t], 8                 \n"
+          "xvpermi.q        $xr7, $xr15, 0x02              \n"
+          "addi.d           %[sp], %[sp], 24               \n"
+
+          "xvshuf.b         $xr0, $xr0, $xr0, $xr16        \n"
+          "xvshuf.b         $xr1, $xr1, $xr1, $xr16        \n"
+          "xvshuf.b         $xr2, $xr2, $xr2, $xr16        \n"
+          "xvshuf.b         $xr3, $xr3, $xr3, $xr16        \n"
+          "xvshuf.b         $xr4, $xr4, $xr4, $xr16        \n"
+          "xvshuf.b         $xr5, $xr5, $xr5, $xr16        \n"
+          "xvshuf.b         $xr6, $xr6, $xr6, $xr16        \n"
+          "xvshuf.b         $xr7, $xr7, $xr7, $xr16        \n"
+
+          "xvilvl.w         $xr8, $xr1, $xr0               \n"
+          "xvilvh.w         $xr9, $xr1, $xr0               \n"
+          "xvilvl.w         $xr10, $xr3, $xr2              \n"
+          "xvilvh.w         $xr11, $xr3, $xr2              \n"
+          "xvilvl.w         $xr12, $xr5, $xr4              \n"
+          "xvilvh.w         $xr13, $xr5, $xr4              \n"
+          "xvilvl.w         $xr14, $xr7, $xr6              \n"
+          "xvilvh.w         $xr15, $xr7, $xr6              \n"
+
+          "xvilvl.d         $xr0, $xr10, $xr8              \n"
+          "xvilvh.d         $xr1, $xr10, $xr8              \n"
+          "xvilvl.d         $xr2, $xr11, $xr9              \n"
+          "xvilvh.d         $xr3, $xr11, $xr9              \n"
+          "xvilvl.d         $xr4, $xr14, $xr12             \n"
+          "xvilvh.d         $xr5, $xr14, $xr12             \n"
+          "xvilvl.d         $xr6, $xr15, $xr13             \n"
+          "xvilvh.d         $xr7, $xr15, $xr13             \n"
+
+          "xvor.v           $xr8, $xr0, $xr0               \n"
+          "xvor.v           $xr9, $xr1, $xr1               \n"
+          "xvor.v           $xr10, $xr2, $xr2              \n"
+          "xvor.v           $xr11, $xr3, $xr3              \n"
+          "xvpermi.q        $xr0, $xr4, 0x02               \n"
+          "xvpermi.q        $xr1, $xr5, 0x02               \n"
+          "xvpermi.q        $xr2, $xr6, 0x02               \n"
+          "xvpermi.q        $xr3, $xr7, 0x02               \n"
+          "xvpermi.q        $xr8, $xr4, 0x13               \n"
+          "xvpermi.q        $xr9, $xr5, 0x13               \n"
+          "xvpermi.q        $xr10, $xr6, 0x13              \n"
+          "xvpermi.q        $xr11, $xr7, 0x13              \n"
+
+          "xvshuf.b         $xr0, $xr0, $xr0, $xr17        \n"
+          "xvshuf.b         $xr1, $xr1, $xr1, $xr17        \n"
+          "xvshuf.b         $xr2, $xr2, $xr2, $xr17        \n"
+          "xvshuf.b         $xr3, $xr3, $xr3, $xr17        \n"
+          "xvshuf.b         $xr8, $xr8, $xr8, $xr17        \n"
+          "xvshuf.b         $xr9, $xr9, $xr9, $xr17        \n"
+          "xvshuf.b         $xr10, $xr10, $xr10, $xr17     \n"
+          "xvshuf.b         $xr11, $xr11, $xr11, $xr17     \n"
+
+          "xvpermi.q        $xr15, $xr0, 0x01              \n"
+          "vextrins.w       $vr0, $vr15, 0x30              \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr0, %[dp], 0                 \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr1, 0x01              \n"
+          "vextrins.w       $vr1, $vr15, 0x30              \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr1, %[dp], 0                 \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr2, 0x01              \n"
+          "vextrins.w       $vr2, $vr15, 0x30              \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr2, %[dp], 0                 \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr3, 0x01              \n"
+          "vextrins.w       $vr3, $vr15, 0x30              \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr3, %[dp], 0                 \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr8, 0x01              \n"
+          "vextrins.w       $vr8, $vr15, 0x30              \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr8, %[dp], 0                 \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr9, 0x01              \n"
+          "vextrins.w       $vr9, $vr15, 0x30              \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr9, %[dp], 0                 \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr10, 0x01             \n"
+          "vextrins.w       $vr10, $vr15, 0x30             \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr10, %[dp], 0                \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "xvpermi.q        $xr15, $xr11, 0x01             \n"
+          "vextrins.w       $vr11, $vr15, 0x30             \n"
+          "vbsrl.v          $vr15, $vr15, 4                \n"
+          "vst              $vr11, %[dp], 0                \n"
+          "vstelm.d         $vr15, %[dp], 16, 0            \n"
+          "add.d            %[dp], %[dp], %[d]             \n"
+
+          "addi.w           %[cnt], %[cnt], -1             \n"
+          "bnez             %[cnt], 1b                     \n"
+          : [sp] "+r"(sp), [dp] "+r"(dp), [cnt] "+r"(cnt), [t] "=&r"(t)
+          : [s] "r"(s), [d] "r"(d), [kexp] "r"(kExp256), [kpack] "r"(kPack256)
+          : "memory", "$xr0", "$xr1", "$xr2", "$xr3", "$xr4", "$xr5", "$xr6",
+            "$xr7", "$xr8", "$xr9", "$xr10", "$xr11", "$xr12", "$xr13", "$xr14",
+            "$xr15", "$xr16", "$xr17");
+    }
+    if (width > w8) {
+#ifdef HAS_TRANSPOSEWXH_24_LSX
+      TransposeWxH_24_LSX(src + w8 * 3, src_stride, dst + (ptrdiff_t)w8 * d,
+                          dst_stride, width - w8, 8);
+#else
+      for (int x = w8; x < width; ++x) {
+        uint8_t* dp_row = dst + (ptrdiff_t)x * d;
+        for (int y = 0; y < 8; ++y) {
+          Copy3_LA(dp_row + y * 3, src + (ptrdiff_t)y * s + x * 3);
+        }
+      }
+#endif
+    }
+    src += 8 * s;
+    dst += 24;
+    height -= 8;
+  }
+
+  if (height > 0) {
+#ifdef HAS_TRANSPOSEWXH_24_LSX
+    TransposeWxH_24_LSX(src, src_stride, dst, dst_stride, width, height);
+#else
+    for (int x = 0; x < width; ++x) {
+      uint8_t* dp_row = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < height; ++y) {
+        Copy3_LA(dp_row + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+#endif
+  }
+}
+#endif  // HAS_TRANSPOSEWXH_24_LASX
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv

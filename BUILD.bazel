@@ -137,6 +137,7 @@ cc_library(
         PREFIX + "include/libyuv/planar_functions.h",
         PREFIX + "include/libyuv/rotate.h",
         PREFIX + "include/libyuv/rotate_argb.h",
+        PREFIX + "include/libyuv/rotate_rgb.h",
         PREFIX + "include/libyuv/row.h",  # Bug 553148013: Should be private.
         PREFIX + "include/libyuv/scale.h",
         PREFIX + "include/libyuv/scale_argb.h",

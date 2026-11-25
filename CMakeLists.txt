@@ -67,6 +67,7 @@ set ( ly_common_source_files
   ${ly_src_dir}/rotate_gcc.cc
   ${ly_src_dir}/rotate_hvx.cc
   ${ly_src_dir}/rotate_la.cc
+  ${ly_src_dir}/rotate_rgb.cc
   ${ly_src_dir}/rotate_rvv.cc
   ${ly_src_dir}/rotate_wasm.cc
   ${ly_src_dir}/rotate_win.cc

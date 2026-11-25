@@ -477,6 +477,122 @@ void TransposeWx8_16_NEON(const uint16_t* src,
       : "memory", "cc", "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11");
 }
 
+#if defined(HAS_TRANSPOSEWXH_24_NEON)
+static inline void Copy3_NEON32(uint8_t* dst, const uint8_t* src) {
+  dst[0] = src[0];
+  dst[1] = src[1];
+  dst[2] = src[2];
+}
+
+// Transpose 8x8 24-bit RGB tiles in-place across d0..d23 (q0..q11).
+void TransposeWxH_24_NEON(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width,
+                          int height) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  const int w8 = width & ~7;
+
+  while (height >= 8) {
+    if (w8 > 0) {
+      const uint8_t* sp = src;
+      uint8_t* dp = dst;
+      int cnt = w8;
+      const uint8_t* temp;
+      asm volatile(
+          "1:                                          \n"
+          "mov         %[temp], %[sp]                  \n"
+          "vld3.8      {d0, d1, d2}, [%[temp]], %[s]   \n"
+          "vld3.8      {d3, d4, d5}, [%[temp]], %[s]   \n"
+          "vld3.8      {d6, d7, d8}, [%[temp]], %[s]   \n"
+          "vld3.8      {d9, d10, d11}, [%[temp]], %[s] \n"
+          "vld3.8      {d12, d13, d14}, [%[temp]], %[s]\n"
+          "vld3.8      {d15, d16, d17}, [%[temp]], %[s]\n"
+          "vld3.8      {d18, d19, d20}, [%[temp]], %[s]\n"
+          "vld3.8      {d21, d22, d23}, [%[temp]]      \n"
+          "add         %[sp], %[sp], #24               \n"
+
+          // Channel 0: d0, d3, d6, d9, d12, d15, d18, d21
+          "vtrn.8      d0, d3                          \n"
+          "vtrn.8      d6, d9                          \n"
+          "vtrn.8      d12, d15                        \n"
+          "vtrn.8      d18, d21                        \n"
+          "vtrn.16     d0, d6                          \n"
+          "vtrn.16     d3, d9                          \n"
+          "vtrn.16     d12, d18                        \n"
+          "vtrn.16     d15, d21                        \n"
+          "vtrn.32     d0, d12                         \n"
+          "vtrn.32     d3, d15                         \n"
+          "vtrn.32     d6, d18                         \n"
+          "vtrn.32     d9, d21                         \n"
+
+          // Channel 1: d1, d4, d7, d10, d13, d16, d19, d22
+          "vtrn.8      d1, d4                          \n"
+          "vtrn.8      d7, d10                         \n"
+          "vtrn.8      d13, d16                        \n"
+          "vtrn.8      d19, d22                        \n"
+          "vtrn.16     d1, d7                          \n"
+          "vtrn.16     d4, d10                         \n"
+          "vtrn.16     d13, d19                        \n"
+          "vtrn.16     d16, d22                        \n"
+          "vtrn.32     d1, d13                         \n"
+          "vtrn.32     d4, d16                         \n"
+          "vtrn.32     d7, d19                         \n"
+          "vtrn.32     d10, d22                        \n"
+
+          // Channel 2: d2, d5, d8, d11, d14, d17, d20, d23
+          "vtrn.8      d2, d5                          \n"
+          "vtrn.8      d8, d11                         \n"
+          "vtrn.8      d14, d17                        \n"
+          "vtrn.8      d20, d23                        \n"
+          "vtrn.16     d2, d8                          \n"
+          "vtrn.16     d5, d11                         \n"
+          "vtrn.16     d14, d20                        \n"
+          "vtrn.16     d17, d23                        \n"
+          "vtrn.32     d2, d14                         \n"
+          "vtrn.32     d5, d17                         \n"
+          "vtrn.32     d8, d20                         \n"
+          "vtrn.32     d11, d23                        \n"
+
+          "subs        %[cnt], %[cnt], #8              \n"
+          "vst3.8      {d0, d1, d2}, [%[dp]], %[d]     \n"
+          "vst3.8      {d3, d4, d5}, [%[dp]], %[d]     \n"
+          "vst3.8      {d6, d7, d8}, [%[dp]], %[d]     \n"
+          "vst3.8      {d9, d10, d11}, [%[dp]], %[d]   \n"
+          "vst3.8      {d12, d13, d14}, [%[dp]], %[d]  \n"
+          "vst3.8      {d15, d16, d17}, [%[dp]], %[d]  \n"
+          "vst3.8      {d18, d19, d20}, [%[dp]], %[d]  \n"
+          "vst3.8      {d21, d22, d23}, [%[dp]], %[d]  \n"
+          "bgt         1b                              \n"
+          : [sp] "+r"(sp), [dp] "+r"(dp), [cnt] "+r"(cnt), [temp] "=&r"(temp)
+          : [s] "r"(s), [d] "r"(d)
+          : "memory", "cc", "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7",
+            "q8", "q9", "q10", "q11");
+    }
+    for (int x = w8; x < width; ++x) {
+      uint8_t* dp = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < 8; ++y) {
+        Copy3_NEON32(dp + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+    src += 8 * s;
+    dst += 24;
+    height -= 8;
+  }
+
+  if (height > 0) {
+    for (int x = 0; x < width; ++x) {
+      uint8_t* dp = dst + (ptrdiff_t)x * d;
+      for (int y = 0; y < height; ++y) {
+        Copy3_NEON32(dp + y * 3, src + (ptrdiff_t)y * s + x * 3);
+      }
+    }
+  }
+}
+#endif  // defined(HAS_TRANSPOSEWXH_24_NEON)
+
 #endif  // defined(__ARM_NEON__) && !defined(__aarch64__)
 
 #ifdef __cplusplus

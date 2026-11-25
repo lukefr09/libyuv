@@ -34,6 +34,7 @@ LOCAL_SRC_FILES := \
     source/rotate_la.cc         \
     source/rotate_neon.cc       \
     source/rotate_neon64.cc     \
+    source/rotate_rgb.cc        \
     source/rotate_rvv.cc        \
     source/rotate_win.cc        \
     source/row_any.cc           \
@@ -107,6 +108,7 @@ LOCAL_SRC_FILES := \
     unit_test/math_test.cc          \
     unit_test/planar_test.cc        \
     unit_test/rotate_argb_test.cc   \
+    unit_test/rotate_rgb_test.cc    \
     unit_test/rotate_test.cc        \
     unit_test/scale_argb_test.cc    \
     unit_test/scale_plane_test.cc   \

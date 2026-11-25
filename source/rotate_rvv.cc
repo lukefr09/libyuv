@@ -267,6 +267,136 @@ void TransposeWxH_16_RVV(const uint16_t* src,
 }
 #endif  // HAS_TRANSPOSEWXH_16_RVV
 
+#ifdef HAS_TRANSPOSEWXH_24_RVV
+// Transpose 24-bit (RGB24/RAW) plane of any width x height using RVV strided
+// 3-element segment loads/stores (e8, m2) without scalar fallback or over-read.
+void TransposeWxH_24_RVV(const uint8_t* src,
+                         int src_stride,
+                         uint8_t* dst,
+                         int dst_stride,
+                         int width,
+                         int height) {
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  const ptrdiff_t s_stride = src_stride;
+  const ptrdiff_t d_stride = dst_stride;
+  while (width >= 4) {
+    const uint8_t* s0 = src;
+    const uint8_t* s1 = src + 3;
+    const uint8_t* s2 = src + 6;
+    const uint8_t* s3 = src + 9;
+    uint8_t* d0 = dst;
+    uint8_t* d1 = d0 + d_stride;
+    uint8_t* d2 = d1 + d_stride;
+    uint8_t* d3 = d2 + d_stride;
+    int h = height;
+    int vl;
+    ptrdiff_t src_step;
+    ptrdiff_t dst_step;
+    asm volatile(
+        "vsetvli      %[vl], %[h], e8, m2, ta, ma       \n"
+        "slli         %[d_step], %[vl], 1               \n"
+        "add          %[d_step], %[d_step], %[vl]       \n"
+        "mul          %[s_step], %[vl], %[s_stride]     \n"
+        "sub          %[h], %[h], %[vl]                 \n"
+        "bltz         %[h], 2f                          \n"
+        "1:                                             \n"
+        "vlsseg3e8.v  v0, (%[s0]), %[s_stride]          \n"
+        "vlsseg3e8.v  v8, (%[s1]), %[s_stride]          \n"
+        "vlsseg3e8.v  v16, (%[s2]), %[s_stride]         \n"
+        "vlsseg3e8.v  v24, (%[s3]), %[s_stride]         \n"
+        "add          %[s0], %[s0], %[s_step]           \n"
+        "add          %[s1], %[s1], %[s_step]           \n"
+        "add          %[s2], %[s2], %[s_step]           \n"
+        "add          %[s3], %[s3], %[s_step]           \n"
+        "vsseg3e8.v   v0, (%[d0])                       \n"
+        "vsseg3e8.v   v8, (%[d1])                       \n"
+        "vsseg3e8.v   v16, (%[d2])                      \n"
+        "vsseg3e8.v   v24, (%[d3])                      \n"
+        "add          %[d0], %[d0], %[d_step]           \n"
+        "add          %[d1], %[d1], %[d_step]           \n"
+        "add          %[d2], %[d2], %[d_step]           \n"
+        "add          %[d3], %[d3], %[d_step]           \n"
+        "sub          %[h], %[h], %[vl]                 \n"
+        "bgez         %[h], 1b                          \n"
+        "2:                                             \n"
+        "add          %[h], %[h], %[vl]                 \n"
+        "beqz         %[h], 3f                          \n"
+        "vsetvli      %[vl], %[h], e8, m2, ta, ma       \n"
+        "vlsseg3e8.v  v0, (%[s0]), %[s_stride]          \n"
+        "vlsseg3e8.v  v8, (%[s1]), %[s_stride]          \n"
+        "vlsseg3e8.v  v16, (%[s2]), %[s_stride]         \n"
+        "vlsseg3e8.v  v24, (%[s3]), %[s_stride]         \n"
+        "vsseg3e8.v   v0, (%[d0])                       \n"
+        "vsseg3e8.v   v8, (%[d1])                       \n"
+        "vsseg3e8.v   v16, (%[d2])                      \n"
+        "vsseg3e8.v   v24, (%[d3])                      \n"
+        "3:                                             \n"
+        : [h] "+r"(h),               // %[h]
+          [s0] "+r"(s0),             // %[s0]
+          [s1] "+r"(s1),             // %[s1]
+          [s2] "+r"(s2),             // %[s2]
+          [s3] "+r"(s3),             // %[s3]
+          [d0] "+r"(d0),             // %[d0]
+          [d1] "+r"(d1),             // %[d1]
+          [d2] "+r"(d2),             // %[d2]
+          [d3] "+r"(d3),             // %[d3]
+          [vl] "=&r"(vl),            // %[vl]
+          [s_step] "=&r"(src_step),  // %[s_step]
+          [d_step] "=&r"(dst_step)   // %[d_step]
+        : [s_stride] "r"(s_stride)   // %[s_stride]
+        : "memory", RVV_VL_CLOBBER "vtype", "v0", "v1", "v2", "v3", "v4", "v5",
+          "v8", "v9", "v10", "v11", "v12", "v13", "v16", "v17", "v18", "v19",
+          "v20", "v21", "v24", "v25", "v26", "v27", "v28", "v29");
+    src += 12;
+    dst += 4 * d_stride;
+    width -= 4;
+  }
+  while (width > 0) {
+    const uint8_t* s_col = src;
+    uint8_t* d_row = dst;
+    int h = height;
+    int vl;
+    ptrdiff_t src_step;
+    ptrdiff_t dst_step;
+    asm volatile(
+        "vsetvli      %[vl], %[h], e8, m2, ta, ma       \n"
+        "slli         %[d_step], %[vl], 1               \n"
+        "add          %[d_step], %[d_step], %[vl]       \n"
+        "mul          %[s_step], %[vl], %[s_stride]     \n"
+        "sub          %[h], %[h], %[vl]                 \n"
+        "bltz         %[h], 2f                          \n"
+        "1:                                             \n"
+        "vlsseg3e8.v  v8, (%[s]), %[s_stride]           \n"
+        "add          %[s], %[s], %[s_step]             \n"
+        "vsseg3e8.v   v8, (%[d])                        \n"
+        "add          %[d], %[d], %[d_step]             \n"
+        "sub          %[h], %[h], %[vl]                 \n"
+        "bgez         %[h], 1b                          \n"
+        "2:                                             \n"
+        "add          %[h], %[h], %[vl]                 \n"
+        "beqz         %[h], 3f                          \n"
+        "vsetvli      %[vl], %[h], e8, m2, ta, ma       \n"
+        "vlsseg3e8.v  v8, (%[s]), %[s_stride]           \n"
+        "vsseg3e8.v   v8, (%[d])                        \n"
+        "3:                                             \n"
+        : [h] "+r"(h),               // %[h]
+          [s] "+r"(s_col),           // %[s]
+          [d] "+r"(d_row),           // %[d]
+          [vl] "=&r"(vl),            // %[vl]
+          [s_step] "=&r"(src_step),  // %[s_step]
+          [d_step] "=&r"(dst_step)   // %[d_step]
+        : [s_stride] "r"(s_stride)   // %[s_stride]
+        : "memory", RVV_VL_CLOBBER "vtype", "v8", "v9", "v10", "v11", "v12",
+          "v13");
+    src += 3;
+    dst += d_stride;
+    width -= 1;
+  }
+}
+#endif  // HAS_TRANSPOSEWXH_24_RVV
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv
