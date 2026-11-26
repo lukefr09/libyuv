@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "462e3db6_f9498afc",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-11-26T23:08:17Z",
+      "side": 1,
+      "message": "sure, but removing align completely would be cleaner.  I\u0027ll do a followup",
+      "revId": "b07d23c820f116f8c7dae872bd75ee0f3e842d4a",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
