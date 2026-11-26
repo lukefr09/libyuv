@@ -1301,11 +1301,89 @@ void TransposeWx16_16_LASX(const uint16_t* src,
 }
 #endif  // HAS_TRANSPOSEWX16_16_LASX
 
-#if defined(HAS_TRANSPOSERGBWX8_LASX)
+#if defined(HAS_TRANSPOSERGBWX4_LSX) || defined(HAS_TRANSPOSERGBWX8_LASX)
 static const uint8_t kLaShufRGBExp4[32] __attribute__((aligned(32))) = {
     0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0,
     0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0,
 };
+#endif
+
+#if defined(HAS_TRANSPOSERGBWX4_LSX)
+static const uint8_t kLaShufRGBPack4[16] __attribute__((aligned(16))) = {
+    0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 0, 0, 0, 0,
+};
+
+// Transpose 4 rows of 24-bit RGB across width (multiple of 4, with >= 4 bytes
+// readable past width * 3; enforced by TransposeRGBWxH_Any_LSX).
+void TransposeRGBWx4_LSX(const uint8_t* src,
+                         int src_stride,
+                         uint8_t* dst,
+                         int dst_stride,
+                         int width) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t s2 = s * 2;
+  const ptrdiff_t s3 = s + s2;
+  const ptrdiff_t d = dst_stride;
+  asm volatile(
+      "vld              $vr8, %[exp], 0                \n"
+      "vld              $vr9, %[pack], 0               \n"
+
+      "1:                                              \n"
+      "vld              $vr0, %[src], 0                \n"
+      "vldx             $vr1, %[src], %[s]             \n"
+      "vldx             $vr2, %[src], %[s2]            \n"
+      "vldx             $vr3, %[src], %[s3]            \n"
+      "addi.d           %[src], %[src], 12             \n"
+
+      "vshuf.b          $vr0, $vr0, $vr0, $vr8         \n"
+      "vshuf.b          $vr1, $vr1, $vr1, $vr8         \n"
+      "vshuf.b          $vr2, $vr2, $vr2, $vr8         \n"
+      "vshuf.b          $vr3, $vr3, $vr3, $vr8         \n"
+
+      "vilvl.w          $vr4, $vr1, $vr0               \n"
+      "vilvh.w          $vr5, $vr1, $vr0               \n"
+      "vilvl.w          $vr6, $vr3, $vr2               \n"
+      "vilvh.w          $vr7, $vr3, $vr2               \n"
+
+      "vilvl.d          $vr0, $vr6, $vr4               \n"
+      "vilvh.d          $vr1, $vr6, $vr4               \n"
+      "vilvl.d          $vr2, $vr7, $vr5               \n"
+      "vilvh.d          $vr3, $vr7, $vr5               \n"
+
+      "vshuf.b          $vr0, $vr0, $vr0, $vr9         \n"
+      "vshuf.b          $vr1, $vr1, $vr1, $vr9         \n"
+      "vshuf.b          $vr2, $vr2, $vr2, $vr9         \n"
+      "vshuf.b          $vr3, $vr3, $vr3, $vr9         \n"
+
+      "vstelm.d         $vr0, %[dst], 0, 0             \n"
+      "vstelm.w         $vr0, %[dst], 8, 2             \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+      "vstelm.d         $vr1, %[dst], 0, 0             \n"
+      "vstelm.w         $vr1, %[dst], 8, 2             \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+      "vstelm.d         $vr2, %[dst], 0, 0             \n"
+      "vstelm.w         $vr2, %[dst], 8, 2             \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+      "vstelm.d         $vr3, %[dst], 0, 0             \n"
+      "vstelm.w         $vr3, %[dst], 8, 2             \n"
+      "add.d            %[dst], %[dst], %[d]           \n"
+      "addi.w           %[w], %[w], -4                 \n"
+      "blt              $zero, %[w], 1b                \n"
+      : [src] "+r"(src),             // %[src]
+        [dst] "+r"(dst),             // %[dst]
+        [w] "+r"(width)              // %[w]
+      : [s] "r"(s),                  // %[s]
+        [s2] "r"(s2),                // %[s2]
+        [s3] "r"(s3),                // %[s3]
+        [d] "r"(d),                  // %[d]
+        [exp] "r"(kLaShufRGBExp4),   // %[exp]
+        [pack] "r"(kLaShufRGBPack4)  // %[pack]
+      : "memory", "$vr0", "$vr1", "$vr2", "$vr3", "$vr4", "$vr5", "$vr6",
+        "$vr7", "$vr8", "$vr9");
+}
+#endif  // defined(HAS_TRANSPOSERGBWX4_LSX)
+
+#if defined(HAS_TRANSPOSERGBWX8_LASX)
 static const uint8_t kLaShufRGB8Lo[16] __attribute__((aligned(16))) = {
     0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20,
 };

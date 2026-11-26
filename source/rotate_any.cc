@@ -36,6 +36,9 @@ TANY(TransposeWx8_Any_NEON, TransposeWx8_NEON, TransposeWx8_C, 7)
 #ifdef HAS_TRANSPOSEWX16_NEON
 TANY(TransposeWx16_Any_NEON, TransposeWx16_NEON, TransposeWx16_C, 15)
 #endif
+#ifdef HAS_TRANSPOSEWX8_SSE2
+TANY(TransposeWx8_Any_SSE2, TransposeWx8_SSE2, TransposeWx8_C, 7)
+#endif
 #ifdef HAS_TRANSPOSEWX8_AVX2
 TANY(TransposeWx8_Any_AVX2, TransposeWx8_AVX2, TransposeWx8_C, 15)
 #endif
@@ -75,6 +78,9 @@ TANY(TransposeWx16_Any_WASMSIMD, TransposeWx16_WASMSIMD, TransposeWx16_C, 15)
 
 #ifdef HAS_TRANSPOSEUVWX8_NEON
 TUVANY(TransposeUVWx8_Any_NEON, TransposeUVWx8_NEON, TransposeUVWx8_C, 7)
+#endif
+#ifdef HAS_TRANSPOSEUVWX8_SSE2
+TUVANY(TransposeUVWx8_Any_SSE2, TransposeUVWx8_SSE2, TransposeUVWx8_C, 3)
 #endif
 #ifdef HAS_TRANSPOSEUVWX8_AVX2
 TUVANY(TransposeUVWx8_Any_AVX2, TransposeUVWx8_AVX2, TransposeUVWx8_C, 7)
@@ -119,6 +125,9 @@ TUVANY(TransposeUVWx16_Any_WASMSIMD,
     }                                                            \
   }
 
+#ifdef HAS_TRANSPOSEWX4_32_SSE2
+TANY32(TransposeWx4_32_Any_SSE2, TransposeWx4_32_SSE2, TransposeWxH_32_C, 3)
+#endif
 #ifdef HAS_TRANSPOSEWX4_32_AVX2
 TANY32(TransposeWx4_32_Any_AVX2, TransposeWx4_32_AVX2, TransposeWxH_32_C, 3)
 #endif
@@ -174,6 +183,9 @@ TANY32_SRC(TransposeWx8_32_Any_AVX2, TransposeWx8_32_AVX2, 3, 8)
 #ifdef HAS_TRANSPOSEWX8_16_NEON
 TANY16(TransposeWx8_16_Any_NEON, TransposeWx8_16_NEON, 7, 8)
 #endif
+#ifdef HAS_TRANSPOSEWX8_16_SSE2
+TANY16(TransposeWx8_16_Any_SSE2, TransposeWx8_16_SSE2, 3, 8)
+#endif
 #ifdef HAS_TRANSPOSEWX8_16_AVX2
 TANY16(TransposeWx8_16_Any_AVX2, TransposeWx8_16_AVX2, 7, 8)
 #endif
@@ -197,7 +209,8 @@ TANY16(TransposeWx8_16_Any_WASMSIMD, TransposeWx8_16_WASMSIMD, 7, 8)
 #if defined(HAS_TRANSPOSERGBWX4_SSSE3) || defined(HAS_TRANSPOSERGBWX8_AVX2) || \
     defined(HAS_TRANSPOSERGBWX16_AVX512VBMI) ||                                \
     defined(HAS_TRANSPOSERGBWX16_NEON) || defined(HAS_TRANSPOSERGBWX4_NEON) || \
-    defined(HAS_TRANSPOSERGBWX8_LASX) || defined(HAS_TRANSPOSERGBWX8_WASMSIMD)
+    defined(HAS_TRANSPOSERGBWX4_LSX) || defined(HAS_TRANSPOSERGBWX8_LASX) ||   \
+    defined(HAS_TRANSPOSERGBWX8_WASMSIMD)
 typedef void (*TransposeRGBStripFn)(const uint8_t* src,
                                     int src_stride,
                                     uint8_t* dst,
@@ -329,6 +342,9 @@ TANYRGB_WXH(TransposeRGBWxH_Any_AVX512VBMI,
 TANYRGB_WXH(TransposeRGBWxH_Any_NEON, TransposeRGBWx16_NEON, 4, 2, 16)
 #elif defined(HAS_TRANSPOSERGBWX4_NEON)
 TANYRGB_WXH(TransposeRGBWxH_Any_NEON, TransposeRGBWx4_NEON, 4, 0, 4)
+#endif
+#ifdef HAS_TRANSPOSERGBWX4_LSX
+TANYRGB_WXH(TransposeRGBWxH_Any_LSX, TransposeRGBWx4_LSX, 4, 2, 4)
 #endif
 #ifdef HAS_TRANSPOSERGBWX8_LASX
 TANYRGB_WXH(TransposeRGBWxH_Any_LASX, TransposeRGBWx8_LASX, 4, 2, 8)

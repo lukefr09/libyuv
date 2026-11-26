@@ -50,6 +50,14 @@ static int ARGBTranspose(const uint8_t* src_argb,
   if (src_stride_argb & 3) {
     return -1;
   }
+#if defined(HAS_TRANSPOSEWX4_32_SSE2)
+  if (TestCpuFlag(kCpuHasSSE2)) {
+    TransposeWx4_32 = TransposeWx4_32_Any_SSE2;
+    if (IS_ALIGNED(height, 4)) {  // Width of dest.
+      TransposeWx4_32 = TransposeWx4_32_SSE2;
+    }
+  }
+#endif
 #if defined(HAS_TRANSPOSEWX4_32_AVX2)
   if (TestCpuFlag(kCpuHasAVX2)) {
     TransposeWx4_32 = TransposeWx4_32_Any_AVX2;
@@ -322,6 +330,11 @@ static int TransposeRGB(const uint8_t* src_rgb,
 #if defined(HAS_TRANSPOSERGBWXH_HVX)
   if (TestCpuFlag(kCpuHasHVX)) {
     TransposeRGBWxH = TransposeRGBWxH_HVX;
+  }
+#endif
+#if defined(HAS_TRANSPOSERGBWX4_LSX)
+  if (TestCpuFlag(kCpuHasLSX)) {
+    TransposeRGBWxH = TransposeRGBWxH_Any_LSX;
   }
 #endif
 #if defined(HAS_TRANSPOSERGBWX8_LASX)

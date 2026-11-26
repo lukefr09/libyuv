@@ -26,6 +26,226 @@ extern "C" {
 #endif
 #endif
 
+#if defined(HAS_TRANSPOSEWXH_RVV) || defined(HAS_TRANSPOSEUVWXH_RVV)
+// Transpose byte_width x height bytes using an L1-resident aligned tile:
+// unit-stride vle8.v loads into stack tile, bank-conflict-free vlse32.v reads
+// 4 columns at a time (e32, m4), vnsrl.wi narrows 32->16->8 into 4 separate
+// byte columns (e8, m1), and unit-stride vse8.v writes even columns to dst_a
+// and odd columns to dst_b.
+static void TransposeWxH_Byte_RVV(const uint8_t* src,
+                                  int src_stride,
+                                  uint8_t* dst_a,
+                                  ptrdiff_t dst_stride_a,
+                                  uint8_t* dst_b,
+                                  ptrdiff_t dst_stride_b,
+                                  int byte_width,
+                                  int height) {
+  int tile_w;
+  int tile_h;
+  asm volatile(
+      "vsetvli %[tw], %[cw], e8, m1, ta, ma  \n"
+      "vsetvli %[th], %[ch], e32, m4, ta, ma \n"
+      : [tw] "=&r"(tile_w), [th] "=r"(tile_h)
+      : [cw] "r"(64), [ch] "r"(128)
+      : RVV_VL_CLOBBER "vtype");
+  const ptrdiff_t s_stride = src_stride;
+  // Pad row stride by 4 bytes (not power of 2) to reduce L1 bank conflicts.
+  const ptrdiff_t t_stride = (ptrdiff_t)tile_w + 4;
+  uint32_t tile[128 * 17] __attribute__((aligned(64)));
+
+  if (byte_width <= 0 || height <= 0) {
+    return;
+  }
+
+  for (int y = 0; y < height; y += tile_h) {
+    const int bh = (height - y) < tile_h ? (height - y) : tile_h;
+    const uint8_t* s_strip = src + (ptrdiff_t)y * s_stride;
+    uint8_t* da_strip = dst_a + (ptrdiff_t)y;
+    uint8_t* db_strip = dst_b + (ptrdiff_t)y;
+    for (int x = 0; x < byte_width; x += tile_w) {
+      const int bw = (byte_width - x) < tile_w ? (byte_width - x) : tile_w;
+      const uint8_t* sp = s_strip + (ptrdiff_t)x;
+      uint8_t* da = da_strip + (ptrdiff_t)(x >> 1) * dst_stride_a;
+      uint8_t* db = db_strip + (ptrdiff_t)(x >> 1) * dst_stride_b;
+      uint8_t* tp;
+      int cnt;
+      asm volatile(
+          // Phase 1: unit-stride copy of bh x bw bytes into aligned L1 tile.
+          "vsetvli  zero, %[bw], e8, m1, ta, ma         \n"
+          "mv       %[tp], %[tbase]                     \n"
+          "mv       %[cnt], %[bh]                       \n"
+          "addi     %[cnt], %[cnt], -4                  \n"
+          "bltz     %[cnt], 2f                          \n"
+          "1:                                           \n"
+          "vle8.v   v0, (%[sp])                         \n"
+          "add      %[sp], %[sp], %[ss]                 \n"
+          "vle8.v   v1, (%[sp])                         \n"
+          "add      %[sp], %[sp], %[ss]                 \n"
+          "vle8.v   v2, (%[sp])                         \n"
+          "add      %[sp], %[sp], %[ss]                 \n"
+          "vle8.v   v3, (%[sp])                         \n"
+          "add      %[sp], %[sp], %[ss]                 \n"
+          "vse8.v   v0, (%[tp])                         \n"
+          "add      %[tp], %[tp], %[ts]                 \n"
+          "vse8.v   v1, (%[tp])                         \n"
+          "add      %[tp], %[tp], %[ts]                 \n"
+          "vse8.v   v2, (%[tp])                         \n"
+          "add      %[tp], %[tp], %[ts]                 \n"
+          "vse8.v   v3, (%[tp])                         \n"
+          "add      %[tp], %[tp], %[ts]                 \n"
+          "addi     %[cnt], %[cnt], -4                  \n"
+          "bgez     %[cnt], 1b                          \n"
+          "2:                                           \n"
+          "addi     %[cnt], %[cnt], 4                   \n"
+          "beqz     %[cnt], 3f                          \n"
+          "22:                                          \n"
+          "vle8.v   v0, (%[sp])                         \n"
+          "add      %[sp], %[sp], %[ss]                 \n"
+          "vse8.v   v0, (%[tp])                         \n"
+          "add      %[tp], %[tp], %[ts]                 \n"
+          "addi     %[cnt], %[cnt], -1                  \n"
+          "bnez     %[cnt], 22b                         \n"
+
+          // Phase 2: read 8 columns at a time via 2x vlse32.v (e32, m4),
+          // unpack with vnsrl.wi (e16, m2 -> e8, m1), unit-stride store.
+          "3:                                           \n"
+          "mv       %[tp], %[tbase]                     \n"
+          "mv       %[cnt], %[bw]                       \n"
+          "addi     %[cnt], %[cnt], -8                  \n"
+          "bltz     %[cnt], 40f                         \n"
+          "31:                                          \n"
+          "vsetvli  zero, %[bh], e32, m4, ta, ma        \n"
+          "vlse32.v v0, (%[tp]), %[ts]                  \n"
+          "addi     %[tp], %[tp], 4                     \n"
+          "vlse32.v v16, (%[tp]), %[ts]                 \n"
+          "addi     %[tp], %[tp], 4                     \n"
+          "vsetvli  zero, %[bh], e16, m2, ta, ma        \n"
+          "vnsrl.wi v4, v0, 0                           \n"
+          "vnsrl.wi v6, v0, 16                          \n"
+          "vnsrl.wi v20, v16, 0                         \n"
+          "vnsrl.wi v22, v16, 16                        \n"
+          "vsetvli  zero, %[bh], e8, m1, ta, ma         \n"
+          "vnsrl.wi v8, v4, 0                           \n"
+          "vnsrl.wi v9, v4, 8                           \n"
+          "vnsrl.wi v10, v6, 0                          \n"
+          "vnsrl.wi v11, v6, 8                          \n"
+          "vnsrl.wi v24, v20, 0                         \n"
+          "vnsrl.wi v25, v20, 8                         \n"
+          "vnsrl.wi v26, v22, 0                         \n"
+          "vnsrl.wi v27, v22, 8                         \n"
+          "vse8.v   v8, (%[da])                         \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vse8.v   v9, (%[db])                         \n"
+          "add      %[db], %[db], %[dsb]                \n"
+          "vse8.v   v10, (%[da])                        \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vse8.v   v11, (%[db])                        \n"
+          "add      %[db], %[db], %[dsb]                \n"
+          "vse8.v   v24, (%[da])                        \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vse8.v   v25, (%[db])                        \n"
+          "add      %[db], %[db], %[dsb]                \n"
+          "vse8.v   v26, (%[da])                        \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vse8.v   v27, (%[db])                        \n"
+          "add      %[db], %[db], %[dsb]                \n"
+          "addi     %[cnt], %[cnt], -8                  \n"
+          "bgez     %[cnt], 31b                         \n"
+
+          // 4-column remainder.
+          "40:                                          \n"
+          "addi     %[cnt], %[cnt], 4                   \n"
+          "bltz     %[cnt], 5f                          \n"
+          "vsetvli  zero, %[bh], e32, m4, ta, ma        \n"
+          "vlse32.v v0, (%[tp]), %[ts]                  \n"
+          "addi     %[tp], %[tp], 4                     \n"
+          "vsetvli  zero, %[bh], e16, m2, ta, ma        \n"
+          "vnsrl.wi v4, v0, 0                           \n"
+          "vnsrl.wi v6, v0, 16                          \n"
+          "vsetvli  zero, %[bh], e8, m1, ta, ma         \n"
+          "vnsrl.wi v8, v4, 0                           \n"
+          "vnsrl.wi v9, v4, 8                           \n"
+          "vnsrl.wi v10, v6, 0                          \n"
+          "vnsrl.wi v11, v6, 8                          \n"
+          "vse8.v   v8, (%[da])                         \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vse8.v   v9, (%[db])                         \n"
+          "add      %[db], %[db], %[dsb]                \n"
+          "vse8.v   v10, (%[da])                        \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vse8.v   v11, (%[db])                        \n"
+          "add      %[db], %[db], %[dsb]                \n"
+          "addi     %[cnt], %[cnt], -4                  \n"
+
+          // Tail: 1..3 remaining byte columns.
+          "5:                                           \n"
+          "addi     %[cnt], %[cnt], 4                   \n"
+          "beqz     %[cnt], 6f                          \n"
+          "vsetvli  zero, %[bh], e32, m4, ta, ma        \n"
+          "vlse32.v v0, (%[tp]), %[ts]                  \n"
+          "vsetvli  zero, %[bh], e16, m2, ta, ma        \n"
+          "vnsrl.wi v4, v0, 0                           \n"
+          "vnsrl.wi v6, v0, 16                          \n"
+          "vsetvli  zero, %[bh], e8, m1, ta, ma         \n"
+          "vnsrl.wi v8, v4, 0                           \n"
+          "vse8.v   v8, (%[da])                         \n"
+          "addi     %[cnt], %[cnt], -1                  \n"
+          "beqz     %[cnt], 6f                          \n"
+          "add      %[da], %[da], %[dsa]                \n"
+          "vnsrl.wi v9, v4, 8                           \n"
+          "vse8.v   v9, (%[db])                         \n"
+          "addi     %[cnt], %[cnt], -1                  \n"
+          "beqz     %[cnt], 6f                          \n"
+          "vnsrl.wi v10, v6, 0                          \n"
+          "vse8.v   v10, (%[da])                        \n"
+          "6:                                           \n"
+          : [sp] "+r"(sp),            // %[sp]
+            [da] "+r"(da),            // %[da]
+            [db] "+r"(db),            // %[db]
+            [tp] "=&r"(tp),           // %[tp]
+            [cnt] "=&r"(cnt)          // %[cnt]
+          : [tbase] "r"(tile),        // %[tbase]
+            [bw] "r"(bw),             // %[bw]
+            [bh] "r"(bh),             // %[bh]
+            [ss] "r"(s_stride),       // %[ss]
+            [ts] "r"(t_stride),       // %[ts]
+            [dsa] "r"(dst_stride_a),  // %[dsa]
+            [dsb] "r"(dst_stride_b)   // %[dsb]
+          : RVV_VL_CLOBBER "vtype", "memory", "v0", "v1", "v2", "v3", "v4",
+            "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v16", "v17", "v18",
+            "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27");
+    }
+  }
+}
+#endif  // defined(HAS_TRANSPOSEWXH_RVV) || defined(HAS_TRANSPOSEUVWXH_RVV)
+
+#ifdef HAS_TRANSPOSEWXH_RVV
+void TransposeWxH_RVV(const uint8_t* src,
+                      int src_stride,
+                      uint8_t* dst,
+                      int dst_stride,
+                      int width,
+                      int height) {
+  const ptrdiff_t d = dst_stride;
+  TransposeWxH_Byte_RVV(src, src_stride, dst, d * 2,
+                        dst + (width > 1 ? d : 0), d * 2, width, height);
+}
+#endif  // HAS_TRANSPOSEWXH_RVV
+
+#ifdef HAS_TRANSPOSEUVWXH_RVV
+void TransposeUVWxH_RVV(const uint8_t* src,
+                        int src_stride,
+                        uint8_t* dst_a,
+                        int dst_stride_a,
+                        uint8_t* dst_b,
+                        int dst_stride_b,
+                        int width,
+                        int height) {
+  TransposeWxH_Byte_RVV(src, src_stride, dst_a, dst_stride_a, dst_b,
+                        dst_stride_b, width * 2, height);
+}
+#endif  // HAS_TRANSPOSEUVWXH_RVV
+
 #ifdef HAS_TRANSPOSEWX4_32_RVV
 // Transpose 32 bit values (ARGB) in Wx4 tiles, moving down W rows of source
 // (VL at a time) and across W columns of destination (4 rows).

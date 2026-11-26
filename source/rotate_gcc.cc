@@ -31,6 +31,113 @@ extern "C" {
     !defined(LIBYUV_ENABLE_ROWWIN) &&             \
     (!defined(_MSC_VER) || defined(__clang__))
 
+#if defined(HAS_TRANSPOSEWX8_SSE2) || defined(HAS_TRANSPOSEUVWX8_SSE2)
+// Transpose 8x8 bytes using SSE2 (xmm0..xmm5). Outputs 4 rows to dst_a (even
+// columns) and 4 rows to dst_b (odd columns). Width is a multiple of 8 bytes.
+static void TransposeWx8_Byte_SSE2(const uint8_t* src,
+                                   int src_stride,
+                                   uint8_t* dst_a,
+                                   int dst_stride_a,
+                                   uint8_t* dst_b,
+                                   int dst_stride_b,
+                                   int byte_width) {
+  const ptrdiff_t d_a = dst_stride_a;
+  const ptrdiff_t d_b = dst_stride_b;
+  uintptr_t temp;
+  asm volatile(
+      "1:                                          \n"
+      "movq         (%[src]),%%xmm0                \n"
+      "movq         (%[src],%[src_stride]),%%xmm1  \n"
+      "lea          (%[src],%[src_stride],2),%[temp] \n"
+      "lea          0x8(%[src]),%[src]             \n"
+      "movq         (%[temp]),%%xmm2               \n"
+      "movq         (%[temp],%[src_stride]),%%xmm3 \n"
+      "lea          (%[temp],%[src_stride],2),%[temp] \n"
+
+      "punpcklbw    %%xmm1,%%xmm0                  \n"
+      "punpcklbw    %%xmm3,%%xmm2                  \n"
+      "movdqa       %%xmm0,%%xmm1                  \n"
+      "punpcklwd    %%xmm2,%%xmm0                  \n"
+      "punpckhwd    %%xmm2,%%xmm1                  \n"
+
+      "movq         (%[temp]),%%xmm2               \n"
+      "movq         (%[temp],%[src_stride]),%%xmm3 \n"
+      "lea          (%[temp],%[src_stride],2),%[temp] \n"
+      "movq         (%[temp]),%%xmm4               \n"
+      "movq         (%[temp],%[src_stride]),%%xmm5 \n"
+
+      "punpcklbw    %%xmm3,%%xmm2                  \n"
+      "punpcklbw    %%xmm5,%%xmm4                  \n"
+      "movdqa       %%xmm2,%%xmm3                  \n"
+      "punpcklwd    %%xmm4,%%xmm2                  \n"
+      "punpckhwd    %%xmm4,%%xmm3                  \n"
+
+      "movdqa       %%xmm0,%%xmm4                  \n"
+      "punpckldq    %%xmm2,%%xmm0                  \n"
+      "punpckhdq    %%xmm2,%%xmm4                  \n"
+      "movdqa       %%xmm1,%%xmm5                  \n"
+      "punpckldq    %%xmm3,%%xmm1                  \n"
+      "punpckhdq    %%xmm3,%%xmm5                  \n"
+
+      "movq         %%xmm0,(%[dst_a])              \n"
+      "movhpd       %%xmm0,(%[dst_b])              \n"
+      "add          %[dst_stride_a],%[dst_a]       \n"
+      "add          %[dst_stride_b],%[dst_b]       \n"
+      "movq         %%xmm4,(%[dst_a])              \n"
+      "movhpd       %%xmm4,(%[dst_b])              \n"
+      "add          %[dst_stride_a],%[dst_a]       \n"
+      "add          %[dst_stride_b],%[dst_b]       \n"
+      "movq         %%xmm1,(%[dst_a])              \n"
+      "movhpd       %%xmm1,(%[dst_b])              \n"
+      "add          %[dst_stride_a],%[dst_a]       \n"
+      "add          %[dst_stride_b],%[dst_b]       \n"
+      "movq         %%xmm5,(%[dst_a])              \n"
+      "movhpd       %%xmm5,(%[dst_b])              \n"
+      "add          %[dst_stride_a],%[dst_a]       \n"
+      "add          %[dst_stride_b],%[dst_b]       \n"
+      "subl         $0x8,%[width]                  \n"
+      "jg           1b                             \n"
+      : [src] "+r"(src), [dst_a] "+r"(dst_a), [dst_b] "+r"(dst_b),
+#if defined(__i386__)
+        [width] "+m"(byte_width),
+#else
+        [width] "+rm"(byte_width),
+#endif
+        [temp] "=&r"(temp)
+      : [src_stride] "r"((ptrdiff_t)src_stride),
+#if defined(__i386__)
+        [dst_stride_a] "m"(d_a), [dst_stride_b] "m"(d_b)
+#else
+        [dst_stride_a] "rm"(d_a), [dst_stride_b] "rm"(d_b)
+#endif
+      : "memory", "cc", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5");
+}
+#endif  // defined(HAS_TRANSPOSEWX8_SSE2) || defined(HAS_TRANSPOSEUVWX8_SSE2)
+
+#if defined(HAS_TRANSPOSEWX8_SSE2)
+void TransposeWx8_SSE2(const uint8_t* src,
+                       int src_stride,
+                       uint8_t* dst,
+                       int dst_stride,
+                       int width) {
+  TransposeWx8_Byte_SSE2(src, src_stride, dst, dst_stride * 2, dst + dst_stride,
+                         dst_stride * 2, width);
+}
+#endif  // defined(HAS_TRANSPOSEWX8_SSE2)
+
+#if defined(HAS_TRANSPOSEUVWX8_SSE2)
+void TransposeUVWx8_SSE2(const uint8_t* src,
+                         int src_stride,
+                         uint8_t* dst_a,
+                         int dst_stride_a,
+                         uint8_t* dst_b,
+                         int dst_stride_b,
+                         int width) {
+  TransposeWx8_Byte_SSE2(src, src_stride, dst_a, dst_stride_a, dst_b,
+                         dst_stride_b, width * 2);
+}
+#endif  // defined(HAS_TRANSPOSEUVWX8_SSE2)
+
 #if defined(HAS_TRANSPOSEWX8_AVX2) || defined(HAS_TRANSPOSEUVWX8_AVX2)
 // Transpose 16x8 bytes using 2 lanes of AVX2. Source row r is in lane r / 4
 // of ymm(r % 4). Byte and word unpacks produce 4-row column chunks in each
@@ -887,6 +994,74 @@ void TransposeWx16_16_AVX2(const uint16_t* src,
 #endif  // defined(__x86_64__)
 #endif  // defined(HAS_TRANSPOSEWX16_16_AVX2)
 
+#if defined(HAS_TRANSPOSEWX8_16_SSE2)
+// Transpose 4x8 16-bit elements using SSE2 (xmm0..xmm5). Width is a multiple
+// of 4 elements.
+void TransposeWx8_16_SSE2(const uint16_t* src,
+                          int src_stride,
+                          uint16_t* dst,
+                          int dst_stride,
+                          int width) {
+  const ptrdiff_t s = (ptrdiff_t)src_stride * 2;
+  const ptrdiff_t d = (ptrdiff_t)dst_stride * 2;
+  const uint8_t* src_b = (const uint8_t*)src;
+  uint8_t* dst_b = (uint8_t*)dst;
+  const uint8_t* temp;
+  asm volatile(
+      "1:                                          \n"
+      "movq         (%[src]),%%xmm0                \n"
+      "movq         (%[src],%[s]),%%xmm1           \n"
+      "lea          (%[src],%[s],2),%[temp]        \n"
+      "add          $0x8,%[src]                    \n"
+      "movq         (%[temp]),%%xmm2               \n"
+      "movq         (%[temp],%[s]),%%xmm3          \n"
+      "lea          (%[temp],%[s],2),%[temp]       \n"
+
+      "punpcklwd    %%xmm1,%%xmm0                  \n"
+      "punpcklwd    %%xmm3,%%xmm2                  \n"
+      "movdqa       %%xmm0,%%xmm1                  \n"
+      "punpckldq    %%xmm2,%%xmm0                  \n"
+      "punpckhdq    %%xmm2,%%xmm1                  \n"
+
+      "movq         (%[temp]),%%xmm2               \n"
+      "movq         (%[temp],%[s]),%%xmm3          \n"
+      "lea          (%[temp],%[s],2),%[temp]       \n"
+      "movq         (%[temp]),%%xmm4               \n"
+      "movq         (%[temp],%[s]),%%xmm5          \n"
+
+      "punpcklwd    %%xmm3,%%xmm2                  \n"
+      "punpcklwd    %%xmm5,%%xmm4                  \n"
+      "movdqa       %%xmm2,%%xmm3                  \n"
+      "punpckldq    %%xmm4,%%xmm2                  \n"
+      "punpckhdq    %%xmm4,%%xmm3                  \n"
+
+      "movdqa       %%xmm0,%%xmm4                  \n"
+      "punpcklqdq   %%xmm2,%%xmm0                  \n"
+      "punpckhqdq   %%xmm2,%%xmm4                  \n"
+      "movdqa       %%xmm1,%%xmm5                  \n"
+      "punpcklqdq   %%xmm3,%%xmm1                  \n"
+      "punpckhqdq   %%xmm3,%%xmm5                  \n"
+
+      "movdqu       %%xmm0,(%[dst])                \n"
+      "movdqu       %%xmm4,(%[dst],%[d])           \n"
+      "lea          (%[dst],%[d],2),%[dst]         \n"
+      "movdqu       %%xmm1,(%[dst])                \n"
+      "movdqu       %%xmm5,(%[dst],%[d])           \n"
+      "lea          (%[dst],%[d],2),%[dst]         \n"
+      "subl         $0x4,%[w]                      \n"
+      "jg           1b                             \n"
+      : [src] "+r"(src_b), [dst] "+r"(dst_b),
+#if defined(__i386__)
+        [w] "+m"(width),
+#else
+        [w] "+rm"(width),
+#endif
+        [temp] "=&r"(temp)
+      : [s] "r"(s), [d] "r"(d)
+      : "memory", "cc", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5");
+}
+#endif  // defined(HAS_TRANSPOSEWX8_16_SSE2)
+
 #if defined(HAS_TRANSPOSEWX8_16_AVX2)
 void TransposeWx8_16_AVX2(const uint16_t* src,
                           int src_stride,
@@ -1347,6 +1522,60 @@ void TransposeWxH_16_ACEV1(const uint16_t* src,
   );
 }
 #endif  // defined(HAS_TRANSPOSEWXH_16_ACEV1)
+
+#if defined(HAS_TRANSPOSEWX4_32_SSE2)
+// Transpose 32 bit values (ARGB) in 4x4 tiles using SSE2 (xmm0..xmm5). Width
+// (source row count) is a multiple of 4.
+void TransposeWx4_32_SSE2(const uint8_t* src,
+                          int src_stride,
+                          uint8_t* dst,
+                          int dst_stride,
+                          int width) {
+  const ptrdiff_t s = src_stride;
+  const ptrdiff_t d = dst_stride;
+  uintptr_t temp;
+  asm volatile(
+      "1:                                          \n"
+      "movdqu       (%[src]),%%xmm0                \n"
+      "movdqu       (%[src],%[s]),%%xmm1           \n"
+      "lea          (%[src],%[s],2),%[temp]        \n"
+      "movdqu       (%[temp]),%%xmm2               \n"
+      "movdqu       (%[temp],%[s]),%%xmm3          \n"
+      "lea          (%[temp],%[s],2),%[src]        \n"
+
+      "movdqa       %%xmm0,%%xmm4                  \n"
+      "punpckldq    %%xmm1,%%xmm0                  \n"
+      "punpckhdq    %%xmm1,%%xmm4                  \n"
+      "movdqa       %%xmm2,%%xmm5                  \n"
+      "punpckldq    %%xmm3,%%xmm2                  \n"
+      "punpckhdq    %%xmm3,%%xmm5                  \n"
+
+      "movdqa       %%xmm0,%%xmm1                  \n"
+      "punpcklqdq   %%xmm2,%%xmm0                  \n"
+      "punpckhqdq   %%xmm2,%%xmm1                  \n"
+      "movdqa       %%xmm4,%%xmm3                  \n"
+      "punpcklqdq   %%xmm5,%%xmm4                  \n"
+      "punpckhqdq   %%xmm5,%%xmm3                  \n"
+
+      "movdqu       %%xmm0,(%[dst])                \n"
+      "movdqu       %%xmm1,(%[dst],%[d])           \n"
+      "lea          (%[dst],%[d],2),%[temp]        \n"
+      "movdqu       %%xmm4,(%[temp])               \n"
+      "movdqu       %%xmm3,(%[temp],%[d])          \n"
+      "add          $0x10,%[dst]                   \n"
+      "subl         $0x4,%[width]                  \n"
+      "jg           1b                             \n"
+      : [src] "+r"(src), [dst] "+r"(dst),
+#if defined(__i386__)
+        [width] "+m"(width),
+#else
+        [width] "+rm"(width),
+#endif
+        [temp] "=&r"(temp)
+      : [s] "r"(s), [d] "r"(d)
+      : "memory", "cc", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5");
+}
+#endif  // defined(HAS_TRANSPOSEWX4_32_SSE2)
 
 #if defined(HAS_TRANSPOSEWX4_32_AVX2)
 // Transpose 32 bit values (ARGB). Read a column of 4 pixels across 8 rows per
