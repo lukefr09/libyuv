@@ -267,6 +267,237 @@ void TransposeWxH_16_RVV(const uint16_t* src,
 }
 #endif  // HAS_TRANSPOSEWXH_16_RVV
 
+#ifdef HAS_TRANSPOSERGBWXH_RVV
+#ifndef LIBYUV_USE_VLSEG
+// Expand 3-byte RGB24 pixels -> 4-byte RGBX lanes via vrgather.vv (up to 32
+// pixels = 128 bytes for VLEN up to 1024 bits; prefix-valid for any smaller
+// VLEN = 128/256/512 bits). Padding byte uses index 0 (valid inside loaded
+// slice of bw * 3 bytes).
+static const uint8_t kRvvRGBExpand[128] __attribute__((aligned(64))) = {
+    0,  1,  2,  0,  3,  4,  5,  0,  6,  7,  8,  0,  9,  10, 11, 0,  12, 13, 14,
+    0,  15, 16, 17, 0,  18, 19, 20, 0,  21, 22, 23, 0,  24, 25, 26, 0,  27, 28,
+    29, 0,  30, 31, 32, 0,  33, 34, 35, 0,  36, 37, 38, 0,  39, 40, 41, 0,  42,
+    43, 44, 0,  45, 46, 47, 0,  48, 49, 50, 0,  51, 52, 53, 0,  54, 55, 56, 0,
+    57, 58, 59, 0,  60, 61, 62, 0,  63, 64, 65, 0,  66, 67, 68, 0,  69, 70, 71,
+    0,  72, 73, 74, 0,  75, 76, 77, 0,  78, 79, 80, 0,  81, 82, 83, 0,  84, 85,
+    86, 0,  87, 88, 89, 0,  90, 91, 92, 0,  93, 94, 95, 0,
+};
+// Pack 4-byte RGBX lanes -> 3-byte RGB24 pixels via vrgather.vv (up to 32 px).
+static const uint8_t kRvvRGBPack[96] __attribute__((aligned(64))) = {
+    0,   1,   2,   4,   5,   6,   8,   9,   10,  12,  13,  14,  16,  17,
+    18,  20,  21,  22,  24,  25,  26,  28,  29,  30,  32,  33,  34,  36,
+    37,  38,  40,  41,  42,  44,  45,  46,  48,  49,  50,  52,  53,  54,
+    56,  57,  58,  60,  61,  62,  64,  65,  66,  68,  69,  70,  72,  73,
+    74,  76,  77,  78,  80,  81,  82,  84,  85,  86,  88,  89,  90,  92,
+    93,  94,  96,  97,  98,  100, 101, 102, 104, 105, 106, 108, 109, 110,
+    112, 113, 114, 116, 117, 118, 120, 121, 122, 124, 125, 126,
+};
+#endif  // !LIBYUV_USE_VLSEG
+
+// Transpose 24-bit RGB plane of any width x height using unit-stride RVV byte
+// loads/stores and vrgather.vv (expand 3->4 B into an aligned L1-resident tile,
+// then read columns via aligned vlse32.v and pack 4->3 B). Avoids slow
+// vlsseg3/vsseg3 and slow strided byte accesses on SiFive X280/X390. Define
+// LIBYUV_USE_VLSEG to switch to segment load/store for benchmarking.
+void TransposeRGBWxH_RVV(const uint8_t* src,
+                         int src_stride,
+                         uint8_t* dst,
+                         int dst_stride,
+                         int width,
+                         int height) {
+  const ptrdiff_t s_stride = src_stride;
+  const ptrdiff_t d_stride = dst_stride;
+#ifdef LIBYUV_USE_VLSEG
+  while (width > 0) {
+    const uint8_t* s_col = src;
+    uint8_t* d_row = dst;
+    int h = height;
+    int vl;
+    ptrdiff_t s_step;
+    ptrdiff_t d_step;
+    asm volatile(
+        "vsetvli     %[vl], %[h], e8, m2, ta, ma       \n"
+        "slli        %[d_step], %[vl], 1               \n"
+        "add         %[d_step], %[d_step], %[vl]       \n"
+        "mul         %[s_step], %[vl], %[s_stride]     \n"
+        "sub         %[h], %[h], %[vl]                 \n"
+        "bltz        %[h], 2f                          \n"
+        "1:                                            \n"
+        "vlsseg3e8.v v8, (%[s]), %[s_stride]           \n"
+        "add         %[s], %[s], %[s_step]             \n"
+        "vsseg3e8.v  v8, (%[d])                        \n"
+        "add         %[d], %[d], %[d_step]             \n"
+        "sub         %[h], %[h], %[vl]                 \n"
+        "bgez        %[h], 1b                          \n"
+        "2:                                            \n"
+        "add         %[h], %[h], %[vl]                 \n"
+        "beqz        %[h], 3f                          \n"
+        "vsetvli     %[vl], %[h], e8, m2, ta, ma       \n"
+        "vlsseg3e8.v v8, (%[s]), %[s_stride]           \n"
+        "vsseg3e8.v  v8, (%[d])                        \n"
+        "3:                                            \n"
+        : [h] "+r"(h),              // %[h]
+          [s] "+r"(s_col),          // %[s]
+          [d] "+r"(d_row),          // %[d]
+          [vl] "=&r"(vl),           // %[vl]
+          [s_step] "=&r"(s_step),   // %[s_step]
+          [d_step] "=&r"(d_step)    // %[d_step]
+        : [s_stride] "r"(s_stride)  // %[s_stride]
+        : RVV_VL_CLOBBER "vtype", "memory", "v8", "v9", "v10", "v11", "v12",
+          "v13");
+    src += 3;
+    dst += d_stride;
+    width -= 1;
+  }
+#else
+  int tile_px;
+  asm volatile("vsetvli %[vl], %[cap], e32, m1, ta, ma"
+               : [vl] "=r"(tile_px)
+               : [cap] "r"(32)
+               : RVV_VL_CLOBBER "vtype");
+  // Align row stride to (tile_px + 1) words to reduce L1 cache bank conflicts.
+  const ptrdiff_t t_stride = (ptrdiff_t)(tile_px + 1) * 4;
+  const int tile_b4 = tile_px * 4;
+  const int tile_b3 = tile_px * 3;
+  uint32_t tile[32 * 33] __attribute__((aligned(64)));
+
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+
+  for (int y = 0; y < height; y += tile_px) {
+    const int bh = (height - y) < tile_px ? (height - y) : tile_px;
+    const int bh3 = bh * 3;
+    const uint8_t* s_strip = src + (ptrdiff_t)y * s_stride;
+    uint8_t* d_strip = dst + (ptrdiff_t)y * 3;
+    for (int x = 0; x < width; x += tile_px) {
+      const int bw = (width - x) < tile_px ? (width - x) : tile_px;
+      const int bw3 = bw * 3;
+      const int bw4 = bw * 4;
+      const uint8_t* sp = s_strip + (ptrdiff_t)x * 3;
+      uint8_t* dp = d_strip + (ptrdiff_t)x * d_stride;
+      uint8_t* tp;
+      int cnt;
+      asm volatile(
+          "vsetvli     zero, %[tb4], e8, m1, ta, ma      \n"
+          "vle8.v      v28, (%[kexp])                    \n"
+          "vsetvli     zero, %[tb3], e8, m1, ta, ma      \n"
+          "vle8.v      v29, (%[kpack])                   \n"
+
+          // Load bh rows (bw * 3 bytes unit-stride), expand 3->4 B into tile.
+          "mv          %[tp], %[tbase]                   \n"
+          "mv          %[cnt], %[bh]                     \n"
+          "addi        %[cnt], %[cnt], -4                \n"
+          "bltz        %[cnt], 2f                        \n"
+          "1:                                            \n"
+          "vsetvli     zero, %[bw3], e8, m1, ta, ma      \n"
+          "vle8.v      v0, (%[sp])                       \n"
+          "add         %[sp], %[sp], %[ss]               \n"
+          "vle8.v      v1, (%[sp])                       \n"
+          "add         %[sp], %[sp], %[ss]               \n"
+          "vle8.v      v2, (%[sp])                       \n"
+          "add         %[sp], %[sp], %[ss]               \n"
+          "vle8.v      v3, (%[sp])                       \n"
+          "add         %[sp], %[sp], %[ss]               \n"
+          "vsetvli     zero, %[bw4], e8, m1, ta, ma      \n"
+          "vrgather.vv v4, v0, v28                       \n"
+          "vrgather.vv v5, v1, v28                       \n"
+          "vrgather.vv v6, v2, v28                       \n"
+          "vrgather.vv v7, v3, v28                       \n"
+          "vse8.v      v4, (%[tp])                       \n"
+          "add         %[tp], %[tp], %[ts]               \n"
+          "vse8.v      v5, (%[tp])                       \n"
+          "add         %[tp], %[tp], %[ts]               \n"
+          "vse8.v      v6, (%[tp])                       \n"
+          "add         %[tp], %[tp], %[ts]               \n"
+          "vse8.v      v7, (%[tp])                       \n"
+          "add         %[tp], %[tp], %[ts]               \n"
+          "addi        %[cnt], %[cnt], -4                \n"
+          "bgez        %[cnt], 1b                        \n"
+          "2:                                            \n"
+          "addi        %[cnt], %[cnt], 4                 \n"
+          "beqz        %[cnt], 3f                        \n"
+          "22:                                           \n"
+          "vsetvli     zero, %[bw3], e8, m1, ta, ma      \n"
+          "vle8.v      v0, (%[sp])                       \n"
+          "add         %[sp], %[sp], %[ss]               \n"
+          "vsetvli     zero, %[bw4], e8, m1, ta, ma      \n"
+          "vrgather.vv v4, v0, v28                       \n"
+          "vse8.v      v4, (%[tp])                       \n"
+          "add         %[tp], %[tp], %[ts]               \n"
+          "addi        %[cnt], %[cnt], -1                \n"
+          "bnez        %[cnt], 22b                       \n"
+
+          // Read bw aligned columns from tile, pack 4->3 B, unit-stride store.
+          "3:                                            \n"
+          "mv          %[tp], %[tbase]                   \n"
+          "mv          %[cnt], %[bw]                     \n"
+          "addi        %[cnt], %[cnt], -4                \n"
+          "bltz        %[cnt], 5f                        \n"
+          "4:                                            \n"
+          "vsetvli     zero, %[bh], e32, m1, ta, ma      \n"
+          "vlse32.v    v0, (%[tp]), %[ts]                \n"
+          "addi        %[tp], %[tp], 4                   \n"
+          "vlse32.v    v1, (%[tp]), %[ts]                \n"
+          "addi        %[tp], %[tp], 4                   \n"
+          "vlse32.v    v2, (%[tp]), %[ts]                \n"
+          "addi        %[tp], %[tp], 4                   \n"
+          "vlse32.v    v3, (%[tp]), %[ts]                \n"
+          "addi        %[tp], %[tp], 4                   \n"
+          "vsetvli     zero, %[bh3], e8, m1, ta, ma      \n"
+          "vrgather.vv v4, v0, v29                       \n"
+          "vrgather.vv v5, v1, v29                       \n"
+          "vrgather.vv v6, v2, v29                       \n"
+          "vrgather.vv v7, v3, v29                       \n"
+          "vse8.v      v4, (%[dp])                       \n"
+          "add         %[dp], %[dp], %[ds]               \n"
+          "vse8.v      v5, (%[dp])                       \n"
+          "add         %[dp], %[dp], %[ds]               \n"
+          "vse8.v      v6, (%[dp])                       \n"
+          "add         %[dp], %[dp], %[ds]               \n"
+          "vse8.v      v7, (%[dp])                       \n"
+          "add         %[dp], %[dp], %[ds]               \n"
+          "addi        %[cnt], %[cnt], -4                \n"
+          "bgez        %[cnt], 4b                        \n"
+          "5:                                            \n"
+          "addi        %[cnt], %[cnt], 4                 \n"
+          "beqz        %[cnt], 6f                        \n"
+          "55:                                           \n"
+          "vsetvli     zero, %[bh], e32, m1, ta, ma      \n"
+          "vlse32.v    v0, (%[tp]), %[ts]                \n"
+          "addi        %[tp], %[tp], 4                   \n"
+          "vsetvli     zero, %[bh3], e8, m1, ta, ma      \n"
+          "vrgather.vv v4, v0, v29                       \n"
+          "vse8.v      v4, (%[dp])                       \n"
+          "add         %[dp], %[dp], %[ds]               \n"
+          "addi        %[cnt], %[cnt], -1                \n"
+          "bnez        %[cnt], 55b                       \n"
+          "6:                                            \n"
+          : [sp] "+r"(sp),              // %[sp]
+            [dp] "+r"(dp),              // %[dp]
+            [tp] "=&r"(tp),             // %[tp]
+            [cnt] "=&r"(cnt)            // %[cnt]
+          : [tbase] "r"(tile),          // %[tbase]
+            [ss] "r"(s_stride),         // %[ss]
+            [ds] "r"(d_stride),         // %[ds]
+            [ts] "r"(t_stride),         // %[ts]
+            [kexp] "r"(kRvvRGBExpand),  // %[kexp]
+            [kpack] "r"(kRvvRGBPack),   // %[kpack]
+            [bh] "r"(bh),               // %[bh]
+            [bh3] "r"(bh3),             // %[bh3]
+            [bw] "r"(bw),               // %[bw]
+            [bw3] "r"(bw3),             // %[bw3]
+            [bw4] "r"(bw4),             // %[bw4]
+            [tb3] "r"(tile_b3),         // %[tb3]
+            [tb4] "r"(tile_b4)          // %[tb4]
+          : RVV_VL_CLOBBER "vtype", "memory", "v0", "v1", "v2", "v3", "v4",
+            "v5", "v6", "v7", "v28", "v29");
+    }
+  }
+#endif  // LIBYUV_USE_VLSEG
+}
+#endif  // HAS_TRANSPOSERGBWXH_RVV
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv
