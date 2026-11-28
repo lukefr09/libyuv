@@ -83,6 +83,7 @@ extern "C" {
 #define HAS_ARGBMULTIPLYROW_SSE2
 #define HAS_ARGBORROW_SSE2
 #define HAS_ARGBPOLYNOMIALROW_SSE2
+#define HAS_ARGBSETROW_SSE2
 #define HAS_ARGBSUBTRACTROW_SSE2
 #define HAS_BLENDPLANEROW_SSSE3
 #define HAS_I422ALPHATOARGBROW_SSSE3
@@ -354,6 +355,7 @@ extern "C" {
 #define HAS_AR64SHUFFLEROW_SSSE3
 #define HAS_ARGBALPHABLENDROW_SSSE3
 #define HAS_ARGBORROW_SSE2
+#define HAS_ARGBSETROW_SSE2
 #define HAS_ARGBSHUFFLEROW_SSSE3
 #define HAS_BLENDPLANEROW_SSSE3
 #define HAS_HALFBOXROW_SSSE3
@@ -6241,6 +6243,7 @@ void SetRow_Any_LSX(uint8_t* dst_ptr, uint8_t v32, int width);
 void SetRow_Any_LASX(uint8_t* dst_ptr, uint8_t v32, int width);
 
 void ARGBSetRow_C(uint8_t* dst_argb, uint32_t v32, int width);
+void ARGBSetRow_SSE2(uint8_t* dst_argb, uint32_t v32, int width);
 void ARGBSetRow_AVX2(uint8_t* dst_argb, uint32_t v32, int width);
 void ARGBSetRow_NEON(uint8_t* dst, uint32_t v32, int width);
 void ARGBSetRow_RVV(uint8_t* dst_argb, uint32_t v32, int width);
