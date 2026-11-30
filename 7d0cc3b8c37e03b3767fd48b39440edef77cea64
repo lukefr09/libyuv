@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "79979025_0e2f17ea",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1174609
+      },
+      "writtenOn": "2026-11-30T19:34:56Z",
+      "side": 1,
+      "message": "LGTM @fbarchard@google.com but I unfortunately don\u0027t have voting privileges here, you\u0027ll need to find an alternate.",
+      "revId": "7d0cc3b8c37e03b3767fd48b39440edef77cea64",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
