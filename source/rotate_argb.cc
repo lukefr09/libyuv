@@ -322,6 +322,11 @@ static int TransposeRGB(const uint8_t* src_rgb,
     TransposeRGBWxH = TransposeRGBWxH_Any_NEON;
   }
 #endif
+#if defined(HAS_TRANSPOSERGBWXH_SME)
+  if (TestCpuFlag(kCpuHasSME)) {
+    TransposeRGBWxH = TransposeRGBWxH_SME;
+  }
+#endif
 #if defined(HAS_TRANSPOSERGBWXH_RVV)
   if (TestCpuFlag(kCpuHasRVV)) {
     TransposeRGBWxH = TransposeRGBWxH_RVV;

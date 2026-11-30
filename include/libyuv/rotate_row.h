@@ -134,6 +134,7 @@ extern "C" {
 #define HAS_TRANSPOSEUVWXH_SME
 #define HAS_TRANSPOSEWXH_16_SME
 #define HAS_TRANSPOSEWXH_32_SME
+#define HAS_TRANSPOSERGBWXH_SME
 #endif
 
 #if !defined(LIBYUV_DISABLE_LSX) && defined(__loongarch_lp64)
@@ -819,6 +820,12 @@ void TransposeRGBWx16_NEON(const uint8_t* src,
                            int width);
 
 void TransposeRGBWxH_RVV(const uint8_t* src,
+                         int src_stride,
+                         uint8_t* dst,
+                         int dst_stride,
+                         int width,
+                         int height);
+void TransposeRGBWxH_SME(const uint8_t* src,
                          int src_stride,
                          uint8_t* dst,
                          int dst_stride,
