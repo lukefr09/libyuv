@@ -627,6 +627,17 @@ void TransposeUVWxH_ACEV1(const uint8_t* src,
   if (width <= 0 || height <= 0) {
     return;
   }
+  struct {
+    const uint8_t* src;
+    uint8_t* dst_a;
+    uint8_t* dst_b;
+    ptrdiff_t src_stride;
+    ptrdiff_t dst_stride_a;
+    ptrdiff_t dst_stride_b;
+    int width;
+    int height;
+  } args = {src,          dst_a,        dst_b, (ptrdiff_t)src_stride,
+            dst_stride_a, dst_stride_b, width, height};
   const uint8_t* src2;
   const uint8_t* src3;
   uint8_t* dst2_a;
@@ -634,20 +645,20 @@ void TransposeUVWxH_ACEV1(const uint8_t* src,
   int w;
   int cnt;
   asm volatile(
-      "ldtilecfg %[tilecfg]                             \n"
+      "ldtilecfg (%[tilecfg])                           \n"
 
       // Process up to 16 rows per iteration of the outer loop.
       "1:                                               \n"
       "movl      $16, %k[cnt]                           \n"
-      "cmpl      $16, %k[height]                        \n"
-      "cmovlel   %k[height], %k[cnt]                    \n"
+      "cmpl      $16, 52(%[a])                          \n"
+      "cmovlel   52(%[a]), %k[cnt]                      \n"
       "movl      $-1, %%eax                             \n"
       "bzhil     %k[cnt], %%eax, %%eax                  \n"
       "kmovw     %%eax, %%k2                            \n"
-      "movq      %[src], %[src2]                        \n"
-      "movq      %[dst_a], %[dst2_a]                    \n"
-      "movq      %[dst_b], %[dst2_b]                    \n"
-      "movl      %[width], %k[w]                        \n"
+      "movq      0(%[a]), %[src2]                       \n"
+      "movq      8(%[a]), %[dst2_a]                     \n"
+      "movq      16(%[a]), %[dst2_b]                    \n"
+      "movl      48(%[a]), %k[w]                        \n"
 
       // Process up to 16 UV pairs per iteration of the inner loop.
       "2:                                               \n"
@@ -661,14 +672,14 @@ void TransposeUVWxH_ACEV1(const uint8_t* src,
 
       // Load H <= 16 rows of UV pairs into TMM0 columns.
       "movl      $16, %k[cnt]                           \n"
-      "cmpl      $16, %k[height]                        \n"
-      "cmovlel   %k[height], %k[cnt]                    \n"
+      "cmpl      $16, 52(%[a])                          \n"
+      "cmovlel   52(%[a]), %k[cnt]                      \n"
       "xorl      %%eax, %%eax                           \n"
       "3:                                               \n"
       "vpmovzxwd (%[src3]), %%zmm0%{%%k1%}%{z%}         \n"
       // tilemovcol %eax, %zmm0, %tmm0
       ".byte     0x62, 0xf2, 0xfd, 0x48, 0x4b, 0xc0     \n"
-      "addq      %[src_stride], %[src3]                 \n"
+      "addq      24(%[a]), %[src3]                      \n"
       "incl      %%eax                                  \n"
       "cmpl      %k[cnt], %%eax                         \n"
       "jne       3b                                     \n"
@@ -684,8 +695,8 @@ void TransposeUVWxH_ACEV1(const uint8_t* src,
       "vpmovdb   %%zmm0, (%[dst2_a])%{%%k2%}            \n"
       "vpsrld    $8, %%zmm0, %%zmm0                     \n"
       "vpmovdb   %%zmm0, (%[dst2_b])%{%%k2%}            \n"
-      "addq      %[dst_stride_a], %[dst2_a]             \n"
-      "addq      %[dst_stride_b], %[dst2_b]             \n"
+      "addq      32(%[a]), %[dst2_a]                    \n"
+      "addq      40(%[a]), %[dst2_b]                    \n"
       "incl      %%eax                                  \n"
       "cmpl      %k[cnt], %%eax                         \n"
       "jne       4b                                     \n"
@@ -694,31 +705,24 @@ void TransposeUVWxH_ACEV1(const uint8_t* src,
       "subl      $16, %k[w]                             \n"
       "jg        2b                                     \n"
 
-      "movq      %[src_stride], %%rax                   \n"
+      "movq      24(%[a]), %%rax                        \n"
       "salq      $4, %%rax                              \n"
-      "addq      %%rax, %[src]                          \n"
-      "addq      $16, %[dst_a]                          \n"
-      "addq      $16, %[dst_b]                          \n"
-      "subl      $16, %k[height]                        \n"
+      "addq      %%rax, 0(%[a])                         \n"
+      "addq      $16, 8(%[a])                           \n"
+      "addq      $16, 16(%[a])                          \n"
+      "subl      $16, 52(%[a])                          \n"
       "jg        1b                                     \n"
 
       "tilerelease                                      \n"
       "vzeroupper                                       \n"
-      : [src] "+m"(src),                              // %[src]
-        [dst_a] "+m"(dst_a),                          // %[dst_a]
-        [dst_b] "+m"(dst_b),                          // %[dst_b]
-        [height] "+r"(height),                        // %[height]
-        [src2] "=&r"(src2),                           // %[src2]
+      : [src2] "=&r"(src2),                           // %[src2]
         [src3] "=&r"(src3),                           // %[src3]
         [dst2_a] "=&r"(dst2_a),                       // %[dst2_a]
         [dst2_b] "=&r"(dst2_b),                       // %[dst2_b]
         [w] "=&r"(w),                                 // %[w]
         [cnt] "=&r"(cnt)                              // %[cnt]
-      : [src_stride] "r"((ptrdiff_t)src_stride),      // %[src_stride]
-        [dst_stride_a] "r"((ptrdiff_t)dst_stride_a),  // %[dst_stride_a]
-        [dst_stride_b] "r"((ptrdiff_t)dst_stride_b),  // %[dst_stride_b]
-        [width] "m"(width),                           // %[width]
-        [tilecfg] "m"(kTileCfgPalette2)               // %[tilecfg]
+      : [a] "r"(&args),                               // %[a]
+        [tilecfg] "r"(kTileCfgPalette2)               // %[tilecfg]
       : "memory", "cc", "rax", "k1", "k2", "xmm0"
 #if defined(__clang__)
         ,
