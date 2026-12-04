@@ -13,7 +13,6 @@
 #include <assert.h>
 #include <limits.h>
 #include <stdint.h>
-#include <string.h>
 
 #include "libyuv/cpu_id.h"
 #include "libyuv/planar_functions.h"  // For CopyPlane
@@ -1137,7 +1136,7 @@ static int ScalePlaneBox(int src_width,
         dst_ptr += dst_stride;
         continue;
       }
-      memset(row16, 0, src_width * 2);
+      SetRow_C((uint8_t*)row16, 0, src_width * 2);
       for (k = 0; k < boxheight; ++k) {
         ScaleAddRow(src, (uint16_t*)(row16), src_width);
         src += src_stride;
@@ -1189,7 +1188,7 @@ static int ScalePlaneBox_16(int src_width,
         uy = max_y;
       }
       boxheight = MIN1((int)(uy >> 16) - iy);
-      memset(row32, 0, src_width * 4);
+      SetRow_C((uint8_t*)row32, 0, src_width * 4);
       for (k = 0; k < boxheight; ++k) {
         ScaleAddRow(src, (uint32_t*)(row32), src_width);
         src += src_stride;

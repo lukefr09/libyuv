@@ -16,7 +16,6 @@
 #include <hexagon_protos.h>
 #include <hexagon_types.h>
 #include <hvx_hexagon_protos.h>
-#include <string.h>
 
 #ifdef __cplusplus
 namespace libyuv {
@@ -24,19 +23,15 @@ extern "C" {
 #endif
 
 static inline HVX_Vector vloada(const void* ptr) {
-  HVX_Vector v;
-  memcpy(&v, (const HVX_Vector*)((uintptr_t)ptr & ~(uintptr_t)127), sizeof(v));
-  return v;
+  return *(const HVX_Vector*)((uintptr_t)ptr & ~(uintptr_t)127);
 }
 
 static inline HVX_UVector vloadu(const void* ptr) {
-  HVX_UVector v;
-  memcpy(&v, ptr, sizeof(v));
-  return v;
+  return *(const HVX_UVector*)ptr;
 }
 
 static inline void vstoreu(void* ptr, HVX_UVector v) {
-  memcpy(ptr, &v, sizeof(v));
+  *(HVX_UVector*)ptr = v;
 }
 
 // Partial load of n bytes (1 <= n <= 128), zeroing lanes past n.
@@ -79,9 +74,7 @@ static inline uint32_t horizontal_sum_u32(HVX_Vector x) {
   x = Q6_Vw_vadd_VwVw(x, Q6_V_vror_VR(x, 16));
   x = Q6_Vw_vadd_VwVw(x, Q6_V_vror_VR(x, 8));
   x = Q6_Vw_vadd_VwVw(x, Q6_V_vror_VR(x, 4));
-  uint32_t result;
-  memcpy(&result, &x, sizeof(result));
-  return result;
+  return (uint32_t)Q6_R_vextract_VR(x, 0);
 }
 
 #if defined(HAS_HAMMINGDISTANCE_HVX)

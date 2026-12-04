@@ -8,7 +8,6 @@
  *  be found in the AUTHORS file in the root of the source tree.
  */
 
-#include <string.h>
 
 #include "libyuv/basic_types.h"
 #include "libyuv/row.h"
@@ -3621,7 +3620,7 @@ void ByteToFloatRow_LSX(const uint8_t* src,
                         float scale,
                         int width) {
   uint32_t scale_bits;
-  memcpy(&scale_bits, &scale, sizeof(scale_bits));
+  __builtin_memcpy(&scale_bits, &scale, sizeof(scale_bits));
   asm volatile(
       "vreplgr2vr.w     $vr3, %[scale]                 \n"
       "vldi             $vr4, 0                        \n"
@@ -4790,7 +4789,7 @@ void DivideRow_16_LSX(const uint16_t* src_y,
                       int width) {
   if (scale == 65536) {  // Divide by 1, so do memcpy.
     if (src_y != dst_y) {
-      memcpy(dst_y, src_y, (size_t)width * 2);
+      CopyRow_16_C(src_y, dst_y, width);
     }
     return;
   }
@@ -10172,7 +10171,7 @@ void ByteToFloatRow_LASX(const uint8_t* src,
                          float scale,
                          int width) {
   uint32_t scale_bits;
-  memcpy(&scale_bits, &scale, sizeof(scale_bits));
+  __builtin_memcpy(&scale_bits, &scale, sizeof(scale_bits));
   asm volatile(
       "xvreplgr2vr.w    $xr3, %[scale]                 \n"
       "xvldi            $xr4, 0                        \n"
@@ -11457,7 +11456,7 @@ void DivideRow_16_LASX(const uint16_t* src_y,
                        int width) {
   if (scale == 65536) {  // Divide by 1, so do memcpy.
     if (src_y != dst_y) {
-      memcpy(dst_y, src_y, (size_t)width * 2);
+      CopyRow_16_C(src_y, dst_y, width);
     }
     return;
   }

@@ -11,7 +11,6 @@
 #include "libyuv/scale.h"
 
 #include <assert.h>
-#include <string.h>
 
 #include "libyuv/cpu_id.h"
 #include "libyuv/planar_functions.h"  // For CopyARGB
@@ -885,10 +884,10 @@ void ScaleAddRows_Large_C(const uint8_t* src_ptr,
                                               uint16_t* dst_ptr,
                                               int src_width)) {
   int i, k;
-  memset(row32, 0, src_width * sizeof(uint32_t));
+  SetRow_C((uint8_t*)row32, 0, src_width * (int)sizeof(uint32_t));
   while (boxheight > 0) {
     int n = boxheight < 256 ? boxheight : 256;
-    memset(row16, 0, src_width * sizeof(uint16_t));
+    SetRow_C((uint8_t*)row16, 0, src_width * (int)sizeof(uint16_t));
     for (k = 0; k < n; ++k) {
       ScaleAddRow(src_ptr, row16, src_width);
       src_ptr += src_stride;

@@ -15,7 +15,6 @@
 #include <hexagon_protos.h>
 #include <hexagon_types.h>
 #include <hvx_hexagon_protos.h>
-#include <string.h>
 
 #ifdef __cplusplus
 namespace libyuv {
@@ -23,20 +22,15 @@ extern "C" {
 #endif
 
 static inline HVX_Vector LoadAligned_HVX(const void* ptr) {
-  HVX_Vector v;
-  memcpy(&v, (const HVX_Vector*)((uintptr_t)ptr & ~(uintptr_t)127),
-         sizeof(v));
-  return v;
+  return *(const HVX_Vector*)((uintptr_t)ptr & ~(uintptr_t)127);
 }
 
 static inline HVX_Vector LoadU_HVX(const void* ptr) {
-  HVX_UVector v;
-  memcpy(&v, ptr, sizeof(v));
-  return v;
+  return *(const HVX_UVector*)ptr;
 }
 
 static inline void StoreU_HVX(void* ptr, HVX_Vector v) {
-  memcpy(ptr, &v, sizeof(HVX_UVector));
+  *(HVX_UVector*)ptr = v;
 }
 
 static inline HVX_Vector LoadPartial_HVX(const void* ptr, int n_bytes) {

@@ -12,7 +12,6 @@
 #include "libyuv/row.h"
 
 #include <stddef.h>
-#include <string.h>
 
 #ifdef __cplusplus
 namespace libyuv {
@@ -2115,7 +2114,12 @@ void TransposeWxH_32_AVX2(const uint8_t* src,
     for (int x = w4; x < width; ++x) {
       uint8_t* dst_row = dst + (ptrdiff_t)x * d;
       for (int y = 0; y < height; ++y) {
-        memcpy(dst_row + y * 4, src + (ptrdiff_t)y * s + x * 4, 4);
+        const uint8_t* sp = src + (ptrdiff_t)y * s + x * 4;
+        uint8_t* dp = dst_row + y * 4;
+        dp[0] = sp[0];
+        dp[1] = sp[1];
+        dp[2] = sp[2];
+        dp[3] = sp[3];
       }
     }
   }

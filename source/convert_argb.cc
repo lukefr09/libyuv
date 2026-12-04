@@ -12,7 +12,6 @@
 
 #include <assert.h>
 #include <limits.h>
-#include <string.h>  // For memcpy.
 
 #include "libyuv/convert_from_argb.h"
 #include "libyuv/cpu_id.h"
@@ -8162,7 +8161,7 @@ int I420ToRGB565Dither(const uint8_t* src_y,
   if (!dither4x4) {
     dither4x4 = kDither565_4x4;
   }
-  memcpy(dither4, dither4x4, 16);
+  CopyRow_C(dither4x4, (uint8_t*)dither4, 16);
 #if defined(HAS_I422TOARGBROW_SSSE3)
   if (TestCpuFlag(kCpuHasSSSE3)) {
     I422ToARGBRow = I422ToARGBRow_Any_SSSE3;

@@ -12,7 +12,6 @@
 
 #include <assert.h>
 #include <limits.h>
-#include <string.h>
 
 #include "libyuv/cpu_id.h"
 #include "libyuv/planar_functions.h"  // For CopyUV
@@ -584,7 +583,7 @@ static int ScaleUVBox(int src_width,
           dst_uv += dst_stride;
           continue;
         }
-        memset(row16, 0, row_samples * 2);
+        SetRow_C((uint8_t*)row16, 0, row_samples * 2);
         for (k = 0; k < boxheight; ++k) {
           ScaleAddRow(src, (uint16_t*)(row16), row_samples);
           src += src_stride;
@@ -699,7 +698,7 @@ static int ScaleUVBox_16(int src_width,
           uy = max_y;
         }
         boxheight = MIN1((int)(uy >> 16) - iy);
-        memset(row32, 0, row_samples * sizeof(uint32_t));
+        SetRow_C((uint8_t*)row32, 0, row_samples * (int)sizeof(uint32_t));
         for (k = 0; k < boxheight; ++k) {
           ScaleAddRow(src, row32, row_samples);
           src += src_stride;

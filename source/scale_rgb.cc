@@ -14,7 +14,6 @@
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "libyuv/convert_argb.h"
 #include "libyuv/convert_from_argb.h"

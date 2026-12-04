@@ -21,7 +21,6 @@
      defined(LIBYUV_ENABLE_ROWWIN))
 
 #include <immintrin.h>  // For SSE2 to AVX512 intrinsics
-#include <string.h>     // For memcpy
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
@@ -60,15 +59,14 @@ uint32_t HammingDistance_SSE42(const uint8_t* src_a,
   uint32_t diff = 0u;
   int i;
   for (i = 0; i < count; i += 8) {
-    uint64_t a;
-    uint64_t b;
-    memcpy(&a, src_a + i, 8);
-    memcpy(&b, src_b + i, 8);
+    __m128i va = _mm_loadl_epi64((const __m128i*)(src_a + i));
+    __m128i vb = _mm_loadl_epi64((const __m128i*)(src_b + i));
+    __m128i vx = _mm_xor_si128(va, vb);
 #if defined(__x86_64__) || defined(_M_X64)
-    diff += (uint32_t)_mm_popcnt_u64(a ^ b);
+    diff += (uint32_t)_mm_popcnt_u64((uint64_t)_mm_cvtsi128_si64(vx));
 #else
-    diff += _mm_popcnt_u32((uint32_t)(a ^ b)) +
-            _mm_popcnt_u32((uint32_t)((a ^ b) >> 32));
+    diff += _mm_popcnt_u32((uint32_t)_mm_cvtsi128_si32(vx)) +
+            _mm_popcnt_u32((uint32_t)_mm_extract_epi32(vx, 1));
 #endif
   }
   return diff;

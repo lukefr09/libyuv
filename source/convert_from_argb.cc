@@ -12,7 +12,6 @@
 
 #include <limits.h>
 #include <stdint.h>
-#include <string.h>  // For memcpy.
 
 #include "libyuv/convert.h"
 #include "libyuv/cpu_id.h"
@@ -4335,7 +4334,7 @@ int ARGBToRGB565Dither(const uint8_t* src_argb,
   if (!dither4x4) {
     dither4x4 = kDither565_4x4;
   }
-  memcpy(dither4, dither4x4, 16);
+  CopyRow_C(dither4x4, (uint8_t*)dither4, 16);
 
 #if defined(HAS_ARGBTORGB565DITHERROW_AVX2)
   if (TestCpuFlag(kCpuHasAVX2)) {
