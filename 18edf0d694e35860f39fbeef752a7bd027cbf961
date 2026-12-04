@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "97fd8e84_d7d1c352",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-12-04T20:22:37Z",
+      "side": 1,
+      "message": "chrome build/sandbox fixes for neon and ace",
+      "revId": "18edf0d694e35860f39fbeef752a7bd027cbf961",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
