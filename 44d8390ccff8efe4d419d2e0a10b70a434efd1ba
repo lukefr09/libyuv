@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d6f8a724_184cc4a3",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-12-04T03:07:18Z",
+      "side": 1,
+      "message": "this hopefully helps nvl, but is tested on zen4",
+      "revId": "44d8390ccff8efe4d419d2e0a10b70a434efd1ba",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
