@@ -16,6 +16,23 @@
       "message": "thanks for the PR!  youre the first brave contributor since we switched it to inline asm.   for real hardware, i have a sifive x280, but i guess this tail behavior is different on the spacemit.  will see if i can reproduce it on qemu.\n\nit looks like it\u0027ll slow down the code a tad, so i\u0027ll measure.  for now +1",
       "revId": "07182356e194560689371bd8c16cdcc914d52ddf",
       "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d789ffbb_11fb5590",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1115898
+      },
+      "writtenOn": "2026-12-04T01:05:00Z",
+      "side": 1,
+      "message": "LGTM.  only a tad slow on x280 and I was able to reproduce the issue with qemu to confirm.  Thanks for the change!",
+      "revId": "07182356e194560689371bd8c16cdcc914d52ddf",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
     }
   ]
 }
