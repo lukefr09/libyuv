@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3da3508a_272ca3a0",
+        "filename": "source/compare_hvx.cc",
+        "patchSetId": 1
+      },
+      "lineNbr": 34,
+      "author": {
+        "id": 1001562
+      },
+      "writtenOn": "2026-12-04T22:43:10Z",
+      "side": 0,
+      "message": "`memcpy()` is commonly used to handle unaligned load and store. It seems that this `memcpy()` call and the next one are used for this purpose. Please double check.",
+      "revId": "880aafb04485a7d0cc3cd2f5333dd6374921f316",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}

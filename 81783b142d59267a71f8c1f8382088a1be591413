@@ -1,6 +1,23 @@
 {
   "comments": [
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "3f143675_6a8a02b2",
+        "filename": "/COMMIT_MSG",
+        "patchSetId": 1
+      },
+      "lineNbr": 7,
+      "author": {
+        "id": 1001562
+      },
+      "writtenOn": "2026-12-04T22:43:10Z",
+      "side": 1,
+      "message": "What is wrong with using `memcpy()`?",
+      "revId": "81783b142d59267a71f8c1f8382088a1be591413",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "bf132492_2e3d38f3",
@@ -14,6 +31,40 @@
       "writtenOn": "2026-12-04T21:46:02Z",
       "side": 1,
       "message": "unnessecary cleanup.  incase the string build error seen on neon appears on other builds",
+      "revId": "81783b142d59267a71f8c1f8382088a1be591413",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "cb6f64b2_087d6e72",
+        "filename": "source/row_la.cc",
+        "patchSetId": 1
+      },
+      "lineNbr": 3623,
+      "author": {
+        "id": 1001562
+      },
+      "writtenOn": "2026-12-04T22:43:10Z",
+      "side": 1,
+      "message": "Please double check this one. Do you intended to call `__builtin_memcpy`?\n\nNote: I wonder if this `memcpy` could be replaced by a union:\n\n```\n  union {\n    uint32_t bits;\n    float f;\n  } scale_u;\n  scale_u.f \u003d scale;\n  // Use scale_u.bits below.\n```",
+      "revId": "81783b142d59267a71f8c1f8382088a1be591413",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e33e2bea_066c3d8e",
+        "filename": "source/row_la.cc",
+        "patchSetId": 1
+      },
+      "lineNbr": 10174,
+      "author": {
+        "id": 1001562
+      },
+      "writtenOn": "2026-12-04T22:43:10Z",
+      "side": 1,
+      "message": "Please double check this one. Do you intended to call `__builtin_memcpy`?",
       "revId": "81783b142d59267a71f8c1f8382088a1be591413",
       "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
     }
