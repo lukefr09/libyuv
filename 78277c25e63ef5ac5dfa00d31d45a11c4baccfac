@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "00fd84ef_c93219df",
+        "filename": "source/cpu_id.cc",
+        "patchSetId": 3
+      },
+      "lineNbr": 54,
+      "author": {
+        "id": 1001562
+      },
+      "writtenOn": "2026-12-04T18:54:19Z",
+      "side": 1,
+      "message": "Frank: This new system call is disallowed by Chrome\u0027s sandbox:\n\nhttps://ci.chromium.org/ui/test-investigate/invocations/build-8663330237425425585/modules/legacy/schemes/legacy/variants/857f26b0cbf3a2a2/cases/%3A%2F%2F%5C%3Aheadless_shell_wpt!webtest%3A%3Aexternal%2Fwpt%2Fmediacapture-record%23MediaRecorder-peerconnection-no-sink.https.html?artifact\u003dsummary_node\n\nPlease see frame #10 in the stack trace:\n\n```\n#0 0x7c0858782c79 base::debug::CollectStackTrace() [../../base/debug/stack_trace_posix.cc:1051:7]\n#1 0x7c085872136a base::debug::StackTrace::StackTrace() [../../base/debug/stack_trace.cc:281:20]\n#2 0x7c08587212d5 base::debug::StackTrace::StackTrace() [../../base/debug/stack_trace.cc:276:28]\n#3 0x7c0858782509 base::debug::(anonymous namespace)::StackDumpSignalHandler() [../../base/debug/stack_trace_posix.cc:484:3]\n#4 0x7c08468424b0 (/usr/lib/x86_64-linux-gnu/libc.so.6+0x424af)\n#5 0x7c07d7b0f02a sandbox::CrashSIGSYS_Handler() [../../sandbox/linux/seccomp-bpf-helpers/sigsys_handlers.cc:157:4]\n#6 0x7c07d7b174dd sandbox::Trap::SigSys() [../../sandbox/linux/seccomp-bpf/trap.cc:255:10]\n#7 0x7c07d7b16e8b sandbox::Trap::SigSysAction() [../../sandbox/linux/seccomp-bpf/trap.cc:149:17]\n#8 0x7c08468424b0 (/usr/lib/x86_64-linux-gnu/libc.so.6+0x424af)\n#9 0x7c084691e95d syscall\n#10 0x7c083a739315 HasXTilePermission() [../../third_party/libyuv/source/cpu_id.cc:54:7]\n#11 0x7c083a738f81 libyuv::GetCpuFlags() [../../third_party/libyuv/source/cpu_id.cc:576:60]\n#12 0x7c083a738996 MaskCpuFlags [../../third_party/libyuv/source/cpu_id.cc:668:18]\n#13 0x7c083a7392ce InitCpuFlags [../../third_party/libyuv/source/cpu_id.cc:675:10]\n#14 0x7c083a73ad28 libyuv::TestCpuFlag() [../../third_party/libyuv/include/libyuv/cpu_id.h:97:23]\n#15 0x7c083a73ac00 CopyPlane [../../third_party/libyuv/source/planar_functions.cc:58:7]\n#16 0x7c083a70f44c I420Copy [../../third_party/libyuv/source/convert.cc:114:5]\n#17 0x7c0839dd2a7f webrtc::LibvpxVp8Decoder::ReturnFrame() [../../third_party/webrtc/modules/video_coding/codecs/vp8/libvpx_vp8_decoder.cc:304:5]\n#18 0x7c0839dd268d webrtc::LibvpxVp8Decoder::Decode() [../../third_party/webrtc/modules/video_coding/codecs/vp8/libvpx_vp8_decoder.cc:272:13]\n#19 0x7c081705dddd blink::StatsCollectingDecoder::Decode() [../../third_party/blink/renderer/platform/peerconnection/stats_collecting_decoder.cc:82:20]\n```",
+      "revId": "78277c25e63ef5ac5dfa00d31d45a11c4baccfac",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
