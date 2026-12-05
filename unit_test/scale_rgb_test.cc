@@ -9,10 +9,14 @@
  */
 
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "../unit_test/unit_test.h"
+#include "libyuv/convert_argb.h"
+#include "libyuv/convert_from_argb.h"
 #include "libyuv/cpu_id.h"
+#include "libyuv/scale_argb.h"
 #include "libyuv/scale_rgb.h"
 
 namespace libyuv {
@@ -274,6 +278,85 @@ TEST_F(LibYUVScaleTest, RGBTest4x) {
 
   free_aligned_buffer_page_end(dest_pixels);
   free_aligned_buffer_page_end(orig_pixels);
+}
+
+TEST_F(LibYUVScaleTest, RGBScaleTiledMatchesReference) {
+  static const struct {
+    int src_w;
+    int src_h;
+    int dst_w;
+    int dst_h;
+  } kCases[] = {
+      {128, 64, 64, 32},    // exact 2x downscale on tile boundary
+      {256, 128, 64, 32},   // exact 4x downscale (ScaleARGBDown4Box)
+      {384, 192, 64, 32},   // exact 6x downscale (ScaleARGBDownEven)
+      {512, 256, 64, 32},   // exact 8x downscale (ScaleARGBDownEven)
+      {130, 66, 65, 33},    // tile boundary + 1
+      {126, 62, 63, 31},    // tile boundary - 1
+      {257, 131, 129, 67},  // arbitrary odd downscale across tiles
+      {65, 33, 257, 131},   // upscale across tiles
+      {129, 65, 129, 65},   // 1:1 copy across tiles
+      {200, 150, 150, 112}, // 3/4 downscale across tiles
+      {600, 400, 3, 2},     // extreme downscale (per-tile heap fallback)
+      {129, -65, 65, 33},   // negative src_height (vertical flip)
+  };
+  static const FilterMode kFilters[] = {
+      kFilterNone,
+      kFilterLinear,
+      kFilterBilinear,
+      kFilterBox,
+  };
+
+  for (size_t c = 0; c < sizeof(kCases) / sizeof(kCases[0]); ++c) {
+    int src_w = kCases[c].src_w;
+    int src_h = kCases[c].src_h;
+    int abs_src_h = Abs(src_h);
+    int dst_w = kCases[c].dst_w;
+    int dst_h = kCases[c].dst_h;
+    int src_stride = src_w * 3 + 7;  // unaligned stride
+    int dst_stride = dst_w * 3 + 5;  // unaligned stride
+    size_t src_size = static_cast<size_t>(src_stride) * abs_src_h;
+    size_t dst_size = static_cast<size_t>(dst_stride) * dst_h;
+
+    align_buffer_page_end(src_rgb, src_size);
+    align_buffer_page_end(dst_tiled, dst_size);
+    align_buffer_page_end(dst_ref, dst_size);
+    align_buffer_page_end(src_argb, static_cast<size_t>(src_w) * abs_src_h * 4);
+    align_buffer_page_end(dst_argb, static_cast<size_t>(dst_w) * dst_h * 4);
+
+    MemRandomize(src_rgb, src_size);
+
+    for (size_t fi = 0; fi < sizeof(kFilters) / sizeof(kFilters[0]); ++fi) {
+      FilterMode f = kFilters[fi];
+      memset(dst_tiled, 0x5a, dst_size);
+      memset(dst_ref, 0xa5, dst_size);
+
+      ASSERT_EQ(0, RGBScale(src_rgb, src_stride, src_w, src_h, dst_tiled,
+                            dst_stride, dst_w, dst_h, f));
+
+      // Full-frame reference: RGB24 -> ARGB -> ARGBScale -> RGB24.
+      ASSERT_EQ(0, RGB24ToARGB(src_rgb, src_stride, src_argb, src_w * 4, src_w,
+                               src_h));
+      ASSERT_EQ(0, ARGBScale(src_argb, src_w * 4, src_w, abs_src_h, dst_argb,
+                             dst_w * 4, dst_w, dst_h, f));
+      ASSERT_EQ(0, ARGBToRGB24(dst_argb, dst_w * 4, dst_ref, dst_stride, dst_w,
+                               dst_h));
+
+      for (int y = 0; y < dst_h; ++y) {
+        for (int x = 0; x < dst_w * 3; ++x) {
+          ASSERT_EQ(dst_ref[y * dst_stride + x], dst_tiled[y * dst_stride + x])
+              << "case=" << c << " (" << src_w << "x" << src_h << "->" << dst_w
+              << "x" << dst_h << ") filter=" << f << " y=" << y << " x=" << x;
+        }
+      }
+    }
+
+    free_aligned_buffer_page_end(dst_argb);
+    free_aligned_buffer_page_end(src_argb);
+    free_aligned_buffer_page_end(dst_ref);
+    free_aligned_buffer_page_end(dst_tiled);
+    free_aligned_buffer_page_end(src_rgb);
+  }
 }
 
 }  // namespace libyuv

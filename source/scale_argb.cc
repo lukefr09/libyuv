@@ -916,59 +916,19 @@ static void ScaleARGBSimple(int src_width,
 // ScaleARGB a ARGB.
 // This function in turn calls a scaling function
 // suitable for handling the desired resolutions.
-static int ScaleARGB(const uint8_t* src,
-                     int src_stride,
-                     int src_width,
-                     int src_height,
-                     uint8_t* dst,
-                     int dst_stride,
-                     int dst_width,
-                     int dst_height,
-                     int clip_x,
-                     int clip_y,
-                     int clip_width,
-                     int clip_height,
-                     enum FilterMode filtering) {
-  // Initial source x/y coordinate and step values as 16.16 fixed point.
-  int x = 0;
-  int y = 0;
-  int dx = 0;
-  int dy = 0;
-  // ARGB does not support box filter yet, but allow the user to pass it.
-  // Simplify filtering when possible.
-  filtering = ScaleFilterReduce(src_width, src_height, dst_width, dst_height,
-                                filtering);
-
-  // Negative src_height means invert the image.
-  if (src_height < 0) {
-    src_height = -src_height;
-    src = src + (src_height - 1) * (ptrdiff_t)src_stride;
-    src_stride = -src_stride;
-  }
-  ScaleSlope(src_width, src_height, dst_width, dst_height, filtering, &x, &y,
-             &dx, &dy);
-  src_width = Abs(src_width);
-  if (clip_x) {
-    int64_t clipf = (int64_t)(clip_x)*dx;
-    if (dx >= 0) {
-      int s = (int)(clipf >> 16);
-      x += (int)(clipf & 0xffff);
-      src += (ptrdiff_t)s * 4;
-      src_width -= s;
-    } else {
-      x = (int)((int64_t)x + clipf);
-    }
-    dst += (ptrdiff_t)clip_x * 4;
-  }
-  if (clip_y) {
-    int64_t clipf = (int64_t)(clip_y)*dy;
-    int s = (int)(clipf >> 16);
-    y += (int)(clipf & 0xffff);
-    src += (ptrdiff_t)s * src_stride;
-    src_height -= s;
-    dst += (ptrdiff_t)clip_y * dst_stride;
-  }
-
+int ScaleARGBSubregion(const uint8_t* src,
+                       int src_stride,
+                       int src_width,
+                       int src_height,
+                       uint8_t* dst,
+                       int dst_stride,
+                       int clip_width,
+                       int clip_height,
+                       int x,
+                       int dx,
+                       int y,
+                       int dy,
+                       enum FilterMode filtering) {
   // Special case for integer step values.
   if (((dx | dy) & 0xffff) == 0) {
     if (!dx || !dy) {  // 1 pixel wide and/or tall.
@@ -1025,6 +985,63 @@ static int ScaleARGB(const uint8_t* src,
   ScaleARGBSimple(src_width, src_height, clip_width, clip_height, src_stride,
                   dst_stride, src, dst, x, dx, y, dy);
   return 0;
+}
+
+static int ScaleARGB(const uint8_t* src,
+                     int src_stride,
+                     int src_width,
+                     int src_height,
+                     uint8_t* dst,
+                     int dst_stride,
+                     int dst_width,
+                     int dst_height,
+                     int clip_x,
+                     int clip_y,
+                     int clip_width,
+                     int clip_height,
+                     enum FilterMode filtering) {
+  // Initial source x/y coordinate and step values as 16.16 fixed point.
+  int x = 0;
+  int y = 0;
+  int dx = 0;
+  int dy = 0;
+  // ARGB does not support box filter yet, but allow the user to pass it.
+  // Simplify filtering when possible.
+  filtering = ScaleFilterReduce(src_width, src_height, dst_width, dst_height,
+                                filtering);
+
+  // Negative src_height means invert the image.
+  if (src_height < 0) {
+    src_height = -src_height;
+    src = src + (src_height - 1) * (ptrdiff_t)src_stride;
+    src_stride = -src_stride;
+  }
+  ScaleSlope(src_width, src_height, dst_width, dst_height, filtering, &x, &y,
+             &dx, &dy);
+  src_width = Abs(src_width);
+  if (clip_x) {
+    int64_t clipf = (int64_t)(clip_x)*dx;
+    if (dx >= 0) {
+      int s = (int)(clipf >> 16);
+      x += (int)(clipf & 0xffff);
+      src += (ptrdiff_t)s * 4;
+      src_width -= s;
+    } else {
+      x = (int)((int64_t)x + clipf);
+    }
+    dst += (ptrdiff_t)clip_x * 4;
+  }
+  if (clip_y) {
+    int64_t clipf = (int64_t)(clip_y)*dy;
+    int s = (int)(clipf >> 16);
+    y += (int)(clipf & 0xffff);
+    src += (ptrdiff_t)s * src_stride;
+    src_height -= s;
+    dst += (ptrdiff_t)clip_y * dst_stride;
+  }
+  return ScaleARGBSubregion(src, src_stride, src_width, src_height, dst,
+                            dst_stride, clip_width, clip_height, x, dx, y, dy,
+                            filtering);
 }
 
 LIBYUV_API
