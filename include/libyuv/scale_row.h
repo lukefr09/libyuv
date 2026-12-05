@@ -2566,6 +2566,22 @@ void ScaleUVFilterCols_HVX(uint8_t* dst_uv,
                            int x,
                            int dx);
 
+// Internal helper to scale an ARGB subregion with precomputed 16.16 fixed-point
+// coordinates and steps (used by ScaleARGB and tiled format scalers).
+int ScaleARGBSubregion(const uint8_t* src_argb,
+                       int src_stride_argb,
+                       int src_width,
+                       int src_height,
+                       uint8_t* dst_argb,
+                       int dst_stride_argb,
+                       int dst_width,
+                       int dst_height,
+                       int x,
+                       int dx,
+                       int y,
+                       int dy,
+                       enum FilterMode filtering);
+
 #ifdef __cplusplus
 }  // extern "C"
 }  // namespace libyuv
