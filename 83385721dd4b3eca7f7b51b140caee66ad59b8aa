@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "47a7aeab_d7dc77ff",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 5366694
+      },
+      "writtenOn": "2026-12-05T05:04:17Z",
+      "side": 1,
+      "message": "thanks Frank for reproducing it on QEMU and checking the speed on X280, and thanks Wan-Teh for landing it.that was fast!",
+      "revId": "83385721dd4b3eca7f7b51b140caee66ad59b8aa",
+      "serverId": "3ce6091f-6c88-37e8-8c75-72f92ae8dfba"
+    }
+  ]
+}
