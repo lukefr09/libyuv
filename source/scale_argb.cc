@@ -209,16 +209,27 @@ static int ScaleARGBDown4Box(int src_width,
                              int x,
                              int dx,
                              int y,
-                             int dy) {
+                             int dy,
+                             uint8_t* row_buf,
+                             size_t row_buf_size) {
   int j;
-  // Allocate 2 rows of ARGB.
+  // Use caller-provided scratch buffer when available; otherwise allocate 2
+  // rows of ARGB (stack buffer for small widths).
   const int row_size = (dst_width * 2 * 4 + 31) & ~31;
-  // TODO(fbarchard): Remove this row buffer and implement a ScaleARGBRowDown4
-  // but implemented via a 2 pass wrapper that uses a very small array on the
-  // stack with a horizontal loop.
-  align_buffer_64(row, row_size * 2);
-  if (!row)
-    return 1;
+  const size_t needed = (size_t)row_size * 2;
+  SIMD_ALIGNED(uint8_t stack_row[2048]);
+  uint8_t* heap_row = NULL;
+  uint8_t* row = NULL;
+  if (row_buf && needed <= row_buf_size) {
+    row = row_buf;
+  } else if (needed <= sizeof(stack_row)) {
+    row = stack_row;
+  } else {
+    heap_row = (uint8_t*)malloc(needed + 64);
+    if (!heap_row)
+      return 1;
+    row = (uint8_t*)(((uintptr_t)heap_row + 63) & ~(uintptr_t)63);
+  }
   ptrdiff_t row_stride = src_stride * (dy >> 16);
   void (*ScaleARGBRowDown2)(const uint8_t* src_argb, ptrdiff_t src_stride,
                             uint8_t* dst_argb, int dst_width) =
@@ -299,7 +310,9 @@ static int ScaleARGBDown4Box(int src_width,
     src_argb += row_stride;
     dst_argb += dst_stride;
   }
-  free_aligned_buffer_64(row);
+  if (heap_row) {
+    free(heap_row);
+  }
   return 0;
 }
 
@@ -414,7 +427,9 @@ static int ScaleARGBBilinearDown(int src_width,
                                  int dx,
                                  int y,
                                  int dy,
-                                 enum FilterMode filtering) {
+                                 enum FilterMode filtering,
+                                 uint8_t* row_buf,
+                                 size_t row_buf_size) {
   int j;
   void (*InterpolateRow)(uint8_t* dst_argb, const uint8_t* src_argb,
                          ptrdiff_t src_stride, int dst_width,
@@ -541,13 +556,25 @@ static int ScaleARGBBilinearDown(int src_width,
   }
 #endif
 
-  // TODO(fbarchard): Consider not allocating row buffer for kFilterLinear.
-  // Allocate a row of ARGB.
+  // Use caller-provided scratch buffer when available; otherwise allocate a
+  // row of ARGB (stack buffer for small widths).
   {
     // clip_src_width is already in bytes (4 per ARGB pixel).
-    align_buffer_64(row, clip_src_width);
-    if (!row)
-      return 1;
+    SIMD_ALIGNED(uint8_t stack_row[2048]);
+    uint8_t* heap_row = NULL;
+    uint8_t* row = NULL;
+    if (filtering != kFilterLinear) {
+      if (row_buf && (size_t)clip_src_width <= row_buf_size) {
+        row = row_buf;
+      } else if ((size_t)clip_src_width <= sizeof(stack_row)) {
+        row = stack_row;
+      } else {
+        heap_row = (uint8_t*)malloc((size_t)clip_src_width + 64);
+        if (!heap_row)
+          return 1;
+        row = (uint8_t*)(((uintptr_t)heap_row + 63) & ~(uintptr_t)63);
+      }
+    }
 
     const int64_t max_y = (int64_t)(src_height - 1) << 16;
     int64_t y64 = y;
@@ -567,7 +594,9 @@ static int ScaleARGBBilinearDown(int src_width,
       dst_argb += dst_stride;
       y64 += dy;
     }
-    free_aligned_buffer_64(row);
+    if (heap_row) {
+      free(heap_row);
+    }
   }
   return 0;
 }
@@ -585,7 +614,9 @@ static int ScaleARGBBilinearUp(int src_width,
                                int dx,
                                int y,
                                int dy,
-                               enum FilterMode filtering) {
+                               enum FilterMode filtering,
+                               uint8_t* row_buf,
+                               size_t row_buf_size) {
   assert(src_width > 0);
   assert(src_height > 0);
   assert(dst_width > 0);
@@ -770,11 +801,23 @@ static int ScaleARGBBilinearUp(int src_width,
     int yi = (int)(y64 >> 16);
     const uint8_t* src = src_argb + yi * src_stride;
 
-    // Allocate 2 rows of ARGB.
+    // Use caller-provided scratch buffer when available; otherwise allocate 2
+    // rows of ARGB (stack buffer for small widths).
     const int row_size = (dst_width * 4 + 31) & ~31;
-    align_buffer_64(row, row_size * 2);
-    if (!row)
-      return 1;
+    const size_t needed = (size_t)row_size * 2;
+    SIMD_ALIGNED(uint8_t stack_row[2048]);
+    uint8_t* heap_row = NULL;
+    uint8_t* row = NULL;
+    if (row_buf && needed <= row_buf_size) {
+      row = row_buf;
+    } else if (needed <= sizeof(stack_row)) {
+      row = stack_row;
+    } else {
+      heap_row = (uint8_t*)malloc(needed + 64);
+      if (!heap_row)
+        return 1;
+      row = (uint8_t*)(((uintptr_t)heap_row + 63) & ~(uintptr_t)63);
+    }
 
     uint8_t* rowptr = row;
     ptrdiff_t rowstride = row_size;
@@ -822,7 +865,9 @@ static int ScaleARGBBilinearUp(int src_width,
       dst_argb += dst_stride;
       y64 += dy;
     }
-    free_aligned_buffer_64(row);
+    if (heap_row) {
+      free(heap_row);
+    }
   }
   return 0;
 }
@@ -916,6 +961,79 @@ static void ScaleARGBSimple(int src_width,
 // ScaleARGB a ARGB.
 // This function in turn calls a scaling function
 // suitable for handling the desired resolutions.
+int ScaleARGBSubregion(const uint8_t* src,
+                       int src_stride,
+                       int src_width,
+                       int src_height,
+                       uint8_t* dst,
+                       int dst_stride,
+                       int clip_width,
+                       int clip_height,
+                       int x,
+                       int dx,
+                       int y,
+                       int dy,
+                       enum FilterMode filtering,
+                       uint8_t* row_buf,
+                       size_t row_buf_size) {
+  // Special case for integer step values.
+  if (((dx | dy) & 0xffff) == 0) {
+    if (!dx || !dy) {  // 1 pixel wide and/or tall.
+      filtering = kFilterNone;
+    } else {
+      // Optimized even scale down. ie 2, 4, 6, 8, 10x.
+      if (!(dx & 0x10000) && !(dy & 0x10000)) {
+        if (dx == 0x20000 && dy == 0x20000) {
+          // Optimized 1/2 downsample.
+          ScaleARGBDown2(src_width, src_height, clip_width, clip_height,
+                         src_stride, dst_stride, src, dst, x, dx, y, dy,
+                         filtering);
+          return 0;
+        }
+        if (dx == 0x40000 && dy == 0x40000 && filtering == kFilterBox) {
+          // Optimized 1/4 box downsample.
+          return ScaleARGBDown4Box(src_width, src_height, clip_width,
+                                   clip_height, src_stride, dst_stride, src,
+                                   dst, x, dx, y, dy, row_buf, row_buf_size);
+        }
+        ScaleARGBDownEven(src_width, src_height, clip_width, clip_height,
+                          src_stride, dst_stride, src, dst, x, dx, y, dy,
+                          filtering);
+        return 0;
+      }
+      // Optimized odd scale down. ie 3, 5, 7, 9x.
+      if ((dx & 0x10000) && (dy & 0x10000)) {
+        filtering = kFilterNone;
+        if (dx == 0x10000 && dy == 0x10000) {
+          // Straight copy.
+          ARGBCopy(src + (y >> 16) * (ptrdiff_t)src_stride + (x >> 16) * 4,
+                   src_stride, dst, dst_stride, clip_width, clip_height);
+          return 0;
+        }
+      }
+    }
+  }
+  if (dx == 0x10000 && (x & 0xffff) == 0) {
+    // Arbitrary scale vertically, but unscaled horizontally.
+    ScalePlaneVertical(src_height, clip_width, clip_height, src_stride,
+                       dst_stride, src, dst, x, y, dy, /*bpp=*/4, filtering);
+    return 0;
+  }
+  if (filtering && dy < 65536) {
+    return ScaleARGBBilinearUp(src_width, src_height, clip_width, clip_height,
+                               src_stride, dst_stride, src, dst, x, dx, y, dy,
+                               filtering, row_buf, row_buf_size);
+  }
+  if (filtering) {
+    return ScaleARGBBilinearDown(src_width, src_height, clip_width, clip_height,
+                                 src_stride, dst_stride, src, dst, x, dx, y, dy,
+                                 filtering, row_buf, row_buf_size);
+  }
+  ScaleARGBSimple(src_width, src_height, clip_width, clip_height, src_stride,
+                  dst_stride, src, dst, x, dx, y, dy);
+  return 0;
+}
+
 static int ScaleARGB(const uint8_t* src,
                      int src_stride,
                      int src_width,
@@ -968,63 +1086,9 @@ static int ScaleARGB(const uint8_t* src,
     src_height -= s;
     dst += (ptrdiff_t)clip_y * dst_stride;
   }
-
-  // Special case for integer step values.
-  if (((dx | dy) & 0xffff) == 0) {
-    if (!dx || !dy) {  // 1 pixel wide and/or tall.
-      filtering = kFilterNone;
-    } else {
-      // Optimized even scale down. ie 2, 4, 6, 8, 10x.
-      if (!(dx & 0x10000) && !(dy & 0x10000)) {
-        if (dx == 0x20000 && dy == 0x20000) {
-          // Optimized 1/2 downsample.
-          ScaleARGBDown2(src_width, src_height, clip_width, clip_height,
-                         src_stride, dst_stride, src, dst, x, dx, y, dy,
-                         filtering);
-          return 0;
-        }
-        if (dx == 0x40000 && dy == 0x40000 && filtering == kFilterBox) {
-          // Optimized 1/4 box downsample.
-          return ScaleARGBDown4Box(src_width, src_height, clip_width,
-                                   clip_height, src_stride, dst_stride, src,
-                                   dst, x, dx, y, dy);
-        }
-        ScaleARGBDownEven(src_width, src_height, clip_width, clip_height,
-                          src_stride, dst_stride, src, dst, x, dx, y, dy,
-                          filtering);
-        return 0;
-      }
-      // Optimized odd scale down. ie 3, 5, 7, 9x.
-      if ((dx & 0x10000) && (dy & 0x10000)) {
-        filtering = kFilterNone;
-        if (dx == 0x10000 && dy == 0x10000) {
-          // Straight copy.
-          ARGBCopy(src + (y >> 16) * (ptrdiff_t)src_stride + (x >> 16) * 4,
-                   src_stride, dst, dst_stride, clip_width, clip_height);
-          return 0;
-        }
-      }
-    }
-  }
-  if (dx == 0x10000 && (x & 0xffff) == 0) {
-    // Arbitrary scale vertically, but unscaled horizontally.
-    ScalePlaneVertical(src_height, clip_width, clip_height, src_stride,
-                       dst_stride, src, dst, x, y, dy, /*bpp=*/4, filtering);
-    return 0;
-  }
-  if (filtering && dy < 65536) {
-    return ScaleARGBBilinearUp(src_width, src_height, clip_width, clip_height,
-                               src_stride, dst_stride, src, dst, x, dx, y, dy,
-                               filtering);
-  }
-  if (filtering) {
-    return ScaleARGBBilinearDown(src_width, src_height, clip_width, clip_height,
-                                 src_stride, dst_stride, src, dst, x, dx, y, dy,
-                                 filtering);
-  }
-  ScaleARGBSimple(src_width, src_height, clip_width, clip_height, src_stride,
-                  dst_stride, src, dst, x, dx, y, dy);
-  return 0;
+  return ScaleARGBSubregion(src, src_stride, src_width, src_height, dst,
+                            dst_stride, clip_width, clip_height, x, dx, y, dy,
+                            filtering, NULL, 0);
 }
 
 LIBYUV_API
